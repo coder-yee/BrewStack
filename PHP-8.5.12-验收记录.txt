@@ -1,0 +1,143 @@
+DB Brew Server 0.1.8 · PHP 8.5.12 · 2026-12-18
+
+空缓存与文件校验，cacheKeyURL 标明缓存键，不代表实际最终响应主机
+[
+  {
+    "preset": "default",
+    "archive": "php-8.5.12.tar.xz",
+    "bytes": 14554312,
+    "sha256": "08bc2eba2a588654ade1357174aa646b761556c862dda0678345ee29ed481209",
+    "cacheKeyURL": "https://www.php.net/distributions/php-8.5.12.tar.xz"
+  },
+  {
+    "preset": "default",
+    "archive": "onig-6.9.10.tar.gz",
+    "bytes": 979159,
+    "sha256": "2a5cfc5ae259e4e97f86b68dfffc152cdaffe94e2060b770cb827238d769fc05",
+    "cacheKeyURL": "https://sources.buildroot.net/oniguruma/onig-6.9.10.tar.gz"
+  },
+  {
+    "preset": "tuna",
+    "archive": "php-8.5.12.tar.xz",
+    "bytes": 14554312,
+    "sha256": "08bc2eba2a588654ade1357174aa646b761556c862dda0678345ee29ed481209",
+    "cacheKeyURL": "https://mirrors.tuna.tsinghua.edu.cn/macports/distfiles/php85/php-8.5.12.tar.xz"
+  },
+  {
+    "preset": "tuna",
+    "archive": "onig-6.9.10.tar.gz",
+    "bytes": 979159,
+    "sha256": "2a5cfc5ae259e4e97f86b68dfffc152cdaffe94e2060b770cb827238d769fc05",
+    "cacheKeyURL": "https://mirrors.tuna.tsinghua.edu.cn/gentoo/distfiles/b1/onig-6.9.10.tar.gz"
+  },
+  {
+    "preset": "ustc",
+    "archive": "php-8.5.12.tar.xz",
+    "bytes": 14554312,
+    "sha256": "08bc2eba2a588654ade1357174aa646b761556c862dda0678345ee29ed481209",
+    "cacheKeyURL": "https://mirrors.ustc.edu.cn/macports/distfiles/php85/php-8.5.12.tar.xz"
+  },
+  {
+    "preset": "ustc",
+    "archive": "onig-6.9.10.tar.gz",
+    "bytes": 979159,
+    "sha256": "2a5cfc5ae259e4e97f86b68dfffc152cdaffe94e2060b770cb827238d769fc05",
+    "cacheKeyURL": "https://mirrors.ustc.edu.cn/gentoo/distfiles/b1/onig-6.9.10.tar.gz"
+  }
+]
+
+中科大配置下由应用安装
+brew install --formula --skip-link dbbrew/local/dbbrew-php@8.5.12
+INSTALLED php@8.5.12 /usr/local/Cellar/dbbrew-php@8.5.12/8.5.12
+
+默认源下载
+==> Downloading Homebrew API data
+✔︎ JSON API packages.ventura.jws.json
+==> Fetching dbbrew-php@8.5.12 from dbbrew/local
+✔︎ Resource dbbrew-php@8.5.12--oniguruma
+✔︎ Formula dbbrew-php@8.5.12 (8.5.12)
+==> Verifying checksum for '5c99a4f4b443756561315400b43e5402889ffd193fd7e077f530c11f9e515e78--onig-6.9.10.tar.gz'
+==> Verifying checksum for '55f0f2554e0c94ed56a4385e6616a44b815e1540111c17f26efdbcd19f399aaa--php-8.5.12.tar.xz'
+
+清华源下载
+==> Downloading Homebrew API data
+✔︎ JSON API packages.ventura.jws.json
+==> Fetching dbbrew-php@8.5.12 from dbbrew/local
+✔︎ Resource dbbrew-php@8.5.12--oniguruma
+✔︎ Formula dbbrew-php@8.5.12 (8.5.12)
+==> Verifying checksum for '5a2a09f30bcc6ea4cf0f9fa2a582fe9e4161b1222520b5ef76ce8cdb128dd9cd--onig-6.9.10.tar.gz'
+==> Verifying checksum for '632850f4dd5997d4202cec12d36b5ffb1b0de43e6e7e032567a37756478af662--php-8.5.12.tar.xz'
+
+PHP 版本
+8.5.12 cli mbregex mysql,sqlite
+PHP 8.5.12 (fpm-fcgi) (built: Oct 19 2026 17:02:46) (NTS)
+Copyright (c) The PHP Group
+Zend Engine v4.5.12, Copyright (c) Zend Technologies
+
+站点验证
+TEST Nginx 1.31.11
+START Nginx 127.0.0.1:46574
+START Nginx 127.0.0.1:36124
+PASS Nginx static site and unknown Host rejection
+PASS Static site rejects PHP source
+PASS Nginx reverse proxy 127.0.0.1:36124 → 127.0.0.1:46574
+PASS HTTPS static.test:45791 verified with a temporary mkcert CA
+START PHP-FPM 127.0.0.1:47425
+START PHP-FPM 127.0.0.1:20254
+START PHP-FPM 127.0.0.1:22315
+START Nginx 127.0.0.1:36124
+PASS Nginx → PHP-FPM php0.test 8.5.12
+PASS Nginx → PHP-FPM php1.test 8.6.0
+PASS Nginx → PHP-FPM php2.test 8.6.1
+PASS Nginx 1.31.11 · shutdown verified
+TEST PHP-FPM 8.5.12
+START PHP-FPM 127.0.0.1:39244
+PASS PHP-FPM 8.5.12 · shutdown verified
+TEST PHP-FPM 8.6.0
+START PHP-FPM 127.0.0.1:23636
+PASS PHP-FPM 8.6.0 · shutdown verified
+TEST PHP-FPM 8.6.1
+START PHP-FPM 127.0.0.1:35733
+PASS PHP-FPM 8.6.1 · shutdown verified
+
+临时工作区联调
+PASS Store appearance, language, mirror add/edit/remove and proxy validation across reopen
+PASS Store rejects overlapping paths and preserves files when editing and removing services
+PASS Store service creation, rename, PHP link, duplicate port rejection and reload
+PASS proxy preflight detects open and closed loopback ports
+PASS Store Nginx 36791 → PHP 8.5.12 20442, dependency protection, restart and stop
+PASS Store removal preserves site files and rejects dangling PHP references
+PASS Store shutdown and temporary workspace cleanup
+
+复用验证
+REUSED php@8.5.12 /usr/local/Cellar/dbbrew-php@8.5.12/8.5.12
+REUSED php@8.6.0 /usr/local/Cellar/dbbrew-php@8.6.0/8.6.0
+REUSED php@8.6.1 /usr/local/Cellar/dbbrew-php@8.6.1/8.6.1
+
+已保存服务的依赖检查
+Affected []
+Install []
+Upgrade []
+Reuse []
+Skipped []
+
+安装前后对比
+{
+  "existing_links": 8802,
+  "changed_links": [],
+  "removed_kegs": [],
+  "new_kegs": [
+    "dbbrew-php@8.5.12/8.5.12"
+  ],
+  "same_config": true
+}
+
+Swift 自动化测试
+Test Suite 'All tests' passed at 2026-12-18 10:51:03.289.
+	 Executed 140 tests, with 0 failures (0 unexpected) in 50.197 (50.223) seconds
+
+应用与归档
+DB Brew Server.app  1882651 bytes
+DB-Brew-Server.zip  923002 bytes
+SHA-256 36f1d5c3f6c87f24adcf1804d64c15ab612d16e0a89fd3ed6e69745f19981592
+

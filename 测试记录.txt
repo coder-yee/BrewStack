@@ -1,0 +1,137 @@
+DB Brew Server 0.1.7 | macOS 13.7.8 Intel | 2026-12-18
+
+1. Swift 测试
+Test Suite 'All tests' passed at 2026-12-18 03:13:21.932.
+	 Executed 134 tests, with 0 failures (0 unexpected) in 36.009 (36.027) seconds
+
+2. 八类服务和两个 PHP 版本的最终验收
+TEST MySQL 26.10.0.1
+START MySQL 127.0.0.1:41143
+START MySQL 127.0.0.1:41143
+PASS PHP PDO → MySQL after restart
+PASS MySQL write, read, restart and persistence
+PASS MySQL 26.10.0.1 · shutdown verified
+TEST MariaDB 13.1.2
+START MariaDB 127.0.0.1:37360
+START MariaDB 127.0.0.1:37360
+PASS PHP PDO → MariaDB after restart
+PASS MariaDB write, read, restart and persistence
+PASS MariaDB 13.1.2 · shutdown verified
+TEST PostgreSQL 19.0
+START PostgreSQL 127.0.0.1:37781
+START PostgreSQL 127.0.0.1:37781
+PASS PostgreSQL write, read, restart and persistence
+PASS PostgreSQL 19.0 · shutdown verified
+TEST Redis 8.12.2
+START Redis 127.0.0.1:26543
+START Redis 127.0.0.1:26543
+PASS Redis write, read, restart and persistence
+PASS Redis 8.12.2 · shutdown verified
+TEST MongoDB 9.0.9
+START MongoDB 127.0.0.1:44616
+PASS MongoDB OP_MSG · ping, insert and find
+START MongoDB 127.0.0.1:44616
+PASS MongoDB OP_MSG · find after restart
+PASS MongoDB write, read, restart and persistence
+PASS MongoDB 9.0.9 · shutdown verified
+TEST Memcached 1.6.47
+START Memcached 127.0.0.1:45931
+START Memcached 127.0.0.1:42280
+START Memcached 127.0.0.1:42280
+PASS Memcached independent ports and restart · 1.6.47, 1.6.47
+PASS Memcached 1.6.47 · shutdown verified
+TEST Nginx 1.31.11
+START Nginx 127.0.0.1:36031
+START Nginx 127.0.0.1:35986
+PASS Nginx static site and unknown Host rejection
+PASS Static site rejects PHP source
+PASS Nginx reverse proxy 127.0.0.1:35986 → 127.0.0.1:36031
+PASS HTTPS static.test:36762 verified with a temporary mkcert CA
+START PHP-FPM 127.0.0.1:35168
+START PHP-FPM 127.0.0.1:26410
+START Nginx 127.0.0.1:35986
+PASS Nginx → PHP-FPM php0.test 8.6.1
+PASS Nginx → PHP-FPM php1.test 8.6.0
+PASS Nginx 1.31.11 · shutdown verified
+TEST PHP-FPM 8.6.1
+START PHP-FPM 127.0.0.1:28499
+PASS PHP-FPM 8.6.1 · shutdown verified
+TEST PHP-FPM 8.6.0
+START PHP-FPM 127.0.0.1:46949
+PASS PHP-FPM 8.6.0 · shutdown verified
+
+3. 重复安装检查
+REUSED mysql /usr/local/Cellar/dbbrew-mysql@26.10.0.1/26.10.0.1
+REUSED mariadb /usr/local/Cellar/dbbrew-mariadb@13.1.2/13.1.2
+REUSED postgresql /usr/local/Cellar/dbbrew-postgresql@19.0/19.0
+REUSED redis /usr/local/Cellar/dbbrew-redis@8.12.2/8.12.2
+REUSED mongodb-community /usr/local/Cellar/dbbrew-llvm-mongodb-community@9.0.9/9.0.9
+REUSED memcached /usr/local/Cellar/dbbrew-memcached@1.6.47/1.6.47
+REUSED nginx /usr/local/Cellar/dbbrew-nginx@1.31.11/1.31.11
+REUSED php /usr/local/Cellar/dbbrew-php@8.6.1/8.6.1
+REUSED mkcert /usr/local/Cellar/mkcert/1.4.4
+
+4. 设置与工作区
+PASS Store appearance, language, mirror add/edit/remove and proxy validation across reopen
+PASS Store rejects overlapping paths and preserves files when editing and removing services
+PASS Store service creation, rename, PHP link, duplicate port rejection and reload
+PASS proxy preflight detects open and closed loopback ports
+PASS Store Nginx 39190 → PHP 8.6.1 27875, dependency protection, restart and stop
+PASS Store removal preserves site files and rejects dangling PHP references
+PASS Store shutdown and temporary workspace cleanup
+
+5. 已保存服务的依赖检查
+Affected []
+Install []
+Upgrade []
+Reuse []
+Skipped ["php@8.5.12 · 本机尚无匹配此版本的公式"]
+
+6. Homebrew 本地索引返回值（PHP 与 MongoDB 索引落后于官方源，实际版本见上方）
+CATALOG MySQL ["mysql 26.10.0.1", "mysql@8.0 8.0.46", "mysql@8.4 8.4.13.1", "mysql@9.7 9.7.4.1"] []
+CATALOG MariaDB ["mariadb 13.1.2", "mariadb@10.11 10.11.20", "mariadb@10.6 10.6.28", "mariadb@11.4 11.4.14", "mariadb@11.8 11.8.10", "mariadb@12.3 12.3.4"] []
+CATALOG PostgreSQL ["postgresql@15 15.20", "postgresql@16 16.16", "postgresql@17 17.12", "postgresql@18 18.7", "postgresql@19 19.0"] []
+CATALOG Redis ["redis 8.12.2", "redis@8.2 8.2.13"] []
+CATALOG MongoDB ["mongodb-community 9.0.2", "mongodb-community@7.0 7.0.43", "mongodb-community@8.0 8.0.32", "mongodb-community@8.2 8.2.11", "mongodb-community@8.3 8.3.11"] ["mongodb-community", "mongodb-community@7.0", "mongodb-community@8.0", "mongodb-community@8.3"]
+CATALOG Memcached ["memcached 1.6.47"] []
+CATALOG Nginx ["nginx 1.31.11"] []
+CATALOG PHP-FPM ["php 8.6.0", "php@8.1 8.1.34", "php@8.2 8.2.36", "php@8.3 8.3.37", "php@8.4 8.4.28", "php@8.5 8.5.13"] []
+
+7. 与安装前的比较
+{
+  "existing_links": 8791,
+  "changed_links": [],
+  "removed_kegs": [],
+  "new_kegs": [
+    "dbbrew-libevent@2.1.13/2.1.13",
+    "dbbrew-llvm-mongodb-community@9.0.9/9.0.9",
+    "dbbrew-mariadb@13.1.2/13.1.2",
+    "dbbrew-memcached@1.6.47/1.6.47",
+    "dbbrew-mysql@26.10.0.1/26.10.0.1",
+    "dbbrew-nginx@1.31.11/1.31.11",
+    "dbbrew-php@8.6.0/8.6.0",
+    "dbbrew-php@8.6.1/8.6.1",
+    "dbbrew-postgresql@19.0/19.0",
+    "dbbrew-redis@8.12.2/8.12.2",
+    "mkcert/1.4.4"
+  ],
+  "same_config": true
+}
+
+8. 新增软件安装记录
+dbbrew/local/dbbrew-libevent@2.1.13 2.1.13
+dbbrew/local/dbbrew-llvm-mongodb-community@9.0.9 9.0.9
+dbbrew/local/dbbrew-mariadb@13.1.2 13.1.2
+dbbrew/local/dbbrew-memcached@1.6.47 1.6.47
+dbbrew/local/dbbrew-mysql@26.10.0.1 26.10.0.1
+dbbrew/local/dbbrew-nginx@1.31.11 1.31.11
+dbbrew/local/dbbrew-php@8.6.0 8.6.0
+dbbrew/local/dbbrew-php@8.6.1 8.6.1
+dbbrew/local/dbbrew-postgresql@19.0 19.0
+dbbrew/local/dbbrew-redis@8.12.2 8.12.2
+homebrew/core/mkcert 1.4.4
+
+9. 发行包
+DB Brew Server.app  1850811 bytes
+DB-Brew-Server.zip  910847 bytes
+SHA-256 bef4230d809ddbbaa36987e64cda94d1266002f783261eed8e11cf54decab1fb

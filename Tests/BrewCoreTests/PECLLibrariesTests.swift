@@ -1,0 +1,111 @@
+import Foundation
+import XCTest
+@testable import BrewCore
+
+final class PECLLibrariesTests: XCTestCase {
+    private var root: URL!
+    private var brew: Brew!
+    private let fm = FileManager.default
+
+    override func setUpWithError() throws {
+        root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        brew = Brew(executable: root.appendingPathComponent("bin/brew"))
+    }
+
+    override func tearDownWithError() throws { try fm.removeItem(at: root) }
+
+    @discardableResult
+    private func install(_ name: String, _ files: [String], version: String = "1.2.3") throws -> URL {
+        let keg = root.appendingPathComponent("Cellar/\(name)/\(version)")
+        for relative in files {
+            let file = keg.appendingPathComponent(relative)
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("test".utf8).write(to: file)
+            if relative.hasPrefix("bin/") {
+                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+            }
+        }
+        return keg
+    }
+
+    private func tools() throws {
+        try install("autoconf", ["bin/autoconf", "bin/autoheader", "bin/autom4te", "share/autoconf/autom4te.cfg"])
+        try install("pkgconf", ["bin/pkg-config"])
+    }
+
+    private func check(_ name: String, _ options: [String] = []) throws -> PECLLibraries {
+        try PECLLibraries(package: name, version: "6.3.0", options: options, brew: brew)
+    }
+
+    func testBuildToolsAreResolvedWithoutGlobalLinks() throws {
+        XCTAssertEqual(try check("apcu").missing, ["autoconf", "pkgconf"])
+        try tools()
+        let plan = try check("apcu")
+        XCTAssertEqual(plan.missing, [])
+        XCTAssertEqual(plan.prefixes.count, 2)
+        let env = try PECLBuild.dependencyEnvironment(plan.prefixes + plan.prefixes, brew: brew)
+        XCTAssertEqual(env["PATH"], plan.prefixes.map { $0.path + "/bin" }.joined(separator: ":"))
+        XCTAssertThrowsError(try PECLBuild.dependencyEnvironment([root], brew: brew))
+    }
+
+    func testNoOptionalDependenciesForBundledOrDisabledFeatures() throws {
+        try tools()
+        for name in ["grpc", "mongodb", "zstd", "redis", "brotli", "openswoole", "unknown-package"] {
+            XCTAssertEqual(try check(name).missing, [], name)
+        }
+        XCTAssertEqual(try check("swoole").missing, ["brotli"])
+        XCTAssertEqual(try check("swoole", ["--disable-brotli"]).missing, [])
+        XCTAssertEqual(try check("redis", ["--with-liblz4"]).missing, [])
+        XCTAssertEqual(try check("redis", ["--enable-redis-lz4", "--enable-redis-zstd"]).missing, ["zstd", "lz4"])
+        XCTAssertEqual(try check("redis", ["--enable-redis-lz4", "--disable-redis-lz4"]).missing, [])
+        XCTAssertEqual(try check("mongodb", ["--with-mongodb-sasl=cyrus"]).missing, ["cyrus-sasl"])
+        XCTAssertEqual(try check("memcached", ["--disable-memcached-sasl"]).missing, ["libmemcached", "zlib"])
+        XCTAssertEqual(try check("event", ["--without-event-openssl"]).missing, ["libevent"])
+    }
+
+    func testVersionedDylibCustomPathAndHeaderValidation() throws {
+        try tools()
+        let prefix = try install("libyaml", ["include/yaml.h", "lib/libyaml-0.2.dylib", "lib/pkgconfig/yaml-0.1.pc"])
+        let plan = try check("YAML")
+        XCTAssertTrue(plan.missing.isEmpty)
+        XCTAssertEqual(plan.options, ["--with-yaml=" + prefix.path])
+        let env = try PECLBuild.dependencyEnvironment(plan.prefixes, brew: brew)
+        XCTAssertEqual(env["CPPFLAGS"], "-I" + prefix.path + "/include")
+        XCTAssertEqual(env["LDFLAGS"], "-L" + prefix.path + "/lib")
+        XCTAssertEqual(env["PKG_CONFIG_PATH"], prefix.path + "/lib/pkgconfig")
+        try fm.removeItem(at: prefix.appendingPathComponent("include/yaml.h"))
+        XCTAssertEqual(try check("yaml").missing, ["libyaml"])
+        XCTAssertThrowsError(try check("yaml", ["--with-yaml=" + prefix.path]))
+        XCTAssertThrowsError(try check("yaml", ["--with-php-config=/tmp/other-php"]))
+    }
+
+    func testOpenSSLMajorDetectionReadsVersionedLinkageOnly() {
+        XCTAssertEqual(PECLLibraries.sslMajor(in: "/usr/local/opt/openssl@4/lib/libssl.4.dylib (current version 4.0.0)"), 4)
+        XCTAssertEqual(PECLLibraries.sslMajor(in: "@rpath/libcrypto.3.dylib"), 3)
+        XCTAssertNil(PECLLibraries.sslMajor(in: "/usr/local/opt/libevent/lib/libevent_openssl-2.1.7.dylib"))
+    }
+
+    func testRejectsLibraryEscapingKegAndSimilarLibraryNames() throws {
+        try tools()
+        let keg = try install("zlib", ["include/zlib.h", "lib/libzstd.dylib"])
+        let other = root.appendingPathComponent("outside.dylib")
+        try Data().write(to: other)
+        try fm.createSymbolicLink(at: keg.appendingPathComponent("lib/libz.dylib"), withDestinationURL: other)
+        XCTAssertEqual(try check("memcache").missing, ["zlib"])
+        XCTAssertEqual(try check("amqp").missing, ["rabbitmq-c"])
+        XCTAssertEqual(try check("uuid").missing, ["util-linux"])
+    }
+
+    func testSharedHeadersAreStagedWithoutApplicationSupportSpaces() throws {
+        let include = root.appendingPathComponent("Application Support/include")
+        let header = include.appendingPathComponent("ext/igbinary/igbinary.h")
+        try fm.createDirectory(at: header.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("igbinary".utf8).write(to: header)
+        let overlay = try PECLBuild.stageIncludes([include], at: root.appendingPathComponent("source"))
+        XCTAssertEqual(try String(contentsOf: overlay.appendingPathComponent("ext/igbinary/igbinary.h")), "igbinary")
+        try fm.createSymbolicLink(at: include.appendingPathComponent("link"), withDestinationURL: header)
+        XCTAssertThrowsError(try PECLBuild.checkHeaders(in: include))
+        XCTAssertTrue(try PECLBuild.sandboxPath(root).hasPrefix("/private/") || !root.path.hasPrefix("/var/"))
+    }
+}
