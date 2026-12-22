@@ -35,8 +35,8 @@ enum Request {
             }
             if name.contains("mongodb-community") { return tr("使用 MongoDB 官方 Tap（mongodb/brew）。", "Uses the official MongoDB tap (mongodb/brew).") }
             if VersionEntry(formula: name).isHistorical {
-                return tr("优先匹配相同版本的官方包。提取历史版本时，可能需要下载较大的 homebrew/core Git 仓库、创建个人 Tap 并从源码编译。",
-                          "Homebrew will look for an exact match first. Older versions may require downloading the large homebrew/core repository, creating a personal tap and compiling from source.")
+                return tr("优先匹配同版本的官方包。需要历史配方时，仅从 GitHub 获取该版本的配方，再由 Homebrew 下载源码和依赖进行编译。不会克隆 homebrew/core。",
+                          "Homebrew will look for an exact match first. For older versions, only the requested formula is fetched from GitHub. Homebrew may download source and dependencies to build it. No homebrew/core clone is needed.")
             }
             return tr("复用现有版本，保留已有链接。若官方包要求升级依赖，可能通过 dbbrew/local 编译精简版。",
                       "Reuse compatible packages and keep existing links. If dependencies would be upgraded, a minimal build via dbbrew/local may be used.")

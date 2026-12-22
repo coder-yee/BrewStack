@@ -117,7 +117,7 @@ struct Entry {
                         .appendingPathComponent(".build/acceptance/\(target).install.log")
                     do {
                         let plan = try await brew.protectedInstallationPlan(name)
-                        guard !plan.contains(where: { $0.arguments.first == "extract" }) else {
+                        guard !plan.contains(where: { $0.historicalFormula != nil }) else {
                             throw Problem("Expected a current distribution. Skipped history download.")
                         }
                         for command in plan {

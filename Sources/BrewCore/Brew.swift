@@ -140,7 +140,7 @@ public struct Brew: Sendable {
             if tap == "dbbrew/local" && directory.deletingLastPathComponent().lastPathComponent.hasPrefix("dbbrew-") {
                 return ""
             }
-            // brew version-install extracts exact historical releases to a personal versions tap.
+            // Recognize our versions tap and kegs extracted by earlier releases.
             if formula.exactVersion != nil && tap.hasSuffix("/versions") { return "" }
             return tap + "/"
         }
@@ -314,7 +314,7 @@ public struct Brew: Sendable {
             ]
         }
         if ref.tap == nil && ref.exactVersion != nil {
-            return [Command(executable, ["version-install", ref.name])]
+            return [Command(executable, historicalFormula: ref.name)]
         }
         return [Command(executable, ["install", "--formula", formula])]
     }

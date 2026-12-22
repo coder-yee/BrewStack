@@ -6,6 +6,8 @@ extension Brew {
         env["PATH"] = "\(prefix.path)/bin:\(prefix.path)/sbin:/usr/bin:/bin:/usr/sbin:/sbin"
         env["LC_ALL"] = "en_US.UTF-8"
         guard forBrew else { return env }
+        // Never opt the app's brew subprocesses into cloning the core tap.
+        env.removeValue(forKey: "HOMEBREW_NO_INSTALL_FROM_API")
         for key in ["HOMEBREW_NO_ENV_HINTS", "HOMEBREW_NO_INSTALL_CLEANUP", "HOMEBREW_NO_AUTO_UPDATE",
                     "HOMEBREW_NO_INSTALL_UPGRADE", "HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK"] {
             env[key] = "1"

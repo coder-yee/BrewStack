@@ -4,6 +4,7 @@ public struct Command: Sendable {
     public let executable: URL
     public let arguments: [String]
     let recipe: LocalRecipe?
+    public let historicalFormula: String?
     public init(_ executable: URL, _ arguments: [String]) {
         self.init(executable, arguments, recipe: nil)
     }
@@ -29,7 +30,15 @@ public struct Command: Sendable {
         environment["HOMEBREW_NO_AUTO_UPDATE"] = "1"
         return environment
     }
+    init(_ executable: URL, historicalFormula name: String) {
+        self.executable = executable
+        arguments = ["install", "--formula", "--skip-link", "dbbrew/versions/" + name]
+        historicalFormula = name
+        recipe = nil
+    }
+
     init(_ executable: URL, _ arguments: [String], recipe: LocalRecipe?) {
+        historicalFormula = nil
         self.executable = executable
         self.arguments = arguments
         self.recipe = recipe

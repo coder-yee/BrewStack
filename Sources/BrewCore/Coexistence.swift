@@ -172,10 +172,14 @@ extension Runner {
         }
     }
 
+    func tapLocation(_ tap: String, brew: Brew) -> URL {
+        let repo = brew.executable.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
+        return repo.appendingPathComponent("Library/Taps/dbbrew/homebrew-" + tap)
+    }
+
     func localTap(_ tap: String, log: URL, brew: Brew) async throws -> URL {
         let fm = FileManager.default
-        let repo = brew.executable.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
-        let location = repo.appendingPathComponent("Library/Taps/dbbrew/homebrew-" + tap)
+        let location = tapLocation(tap, brew: brew)
         let formulas = location.appendingPathComponent("Formula")
         let marker = location.appendingPathComponent(".dbbrew-managed")
         let unsafe = Problem(tr("无法安全使用本地 Tap dbbrew/\(tap)，已停止安装。",
@@ -190,7 +194,8 @@ extension Runner {
         }
         guard marker.resolvingSymlinksInPath().path == marker.path,
               (try? String(contentsOf: marker)) == "DB Brew Server\n",
-              formulas.resolvingSymlinksInPath().path == formulas.path, fm.fileExists(atPath: formulas.path) else { throw unsafe }
+              formulas.resolvingSymlinksInPath().path == formulas.path,
+              try formulas.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { throw unsafe }
         return formulas
     }
 }
@@ -242,17 +247,14 @@ extension Brew {
             try ensureNewNames([recipe.name])
             return [sourceCommand(recipe)]
         }
-        if last.arguments.first == "version-install", let version = ref.exactVersion {
+        if last.historicalFormula != nil {
             try Task.checkCancellation()
             if let phpVersion {
                 if !canBuildPHP(phpVersion) { throw PHPRelease.missingTools(phpVersion) }
                 throw PHPRelease.unavailable(phpVersion)
             }
-            // version-install invokes an internal, linked install. Separate the two
-            // steps so the exact keg can be installed without linking executables.
             try ensureNewNames([ref.name])
-            return [Command(executable, ["extract", "--version=" + version, ref.family, "dbbrew/versions"]),
-                    Command(executable, ["install", "--formula", "--skip-link", "dbbrew/versions/" + ref.name])]
+            return plan
         }
         if ref.tap == nil {
             let target = name == "postgresql" ? try await dependencyTarget(name) : name

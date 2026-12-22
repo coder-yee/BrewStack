@@ -89,13 +89,13 @@ final class ProxyFailureTests: XCTestCase {
         XCTAssertFalse(result.contains("openssl@4.rb"))
     }
 
-    func testIPv6ConnectionFailureStopsHistoryRepairAndHidesProxyCredentials() async throws {
+    func testIPv6ConnectionFailureStopsInstallAndHidesProxyCredentials() async throws {
         let output = """
         This command requires the tap homebrew/core.
         curl: (7) Failed to connect to ::1 port 8888: Connection refused
         """
         let result = try await message(output, proxy: "https://alice:private-pass@[::1]:8888",
-                                       arguments: ["version-install", "php@8.5.12"])
+                                       arguments: ["install", "--formula", "--skip-link", "dbbrew/versions/nginx@1.25.2"])
         XCTAssertTrue(result.contains("HTTPS"))
         XCTAssertTrue(result.contains("[::1]:8888"))
         XCTAssertFalse(result.contains("alice"))

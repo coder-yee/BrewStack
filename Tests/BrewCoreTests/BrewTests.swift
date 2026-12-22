@@ -278,7 +278,7 @@ final class BrewTests: XCTestCase {
             XCTAssertEqual(try brew.install(formula).map(\.arguments), [["install", "--formula", formula]])
         }
         for formula in ["nginx@1.26.3", "php@8.1.21", "mysql@8.4.2", "memcached@1.6.32"] {
-            XCTAssertEqual(try brew.install(formula).map(\.arguments), [["version-install", formula]])
+            XCTAssertEqual(try brew.install(formula).map(\.arguments), [["install", "--formula", "--skip-link", "dbbrew/versions/" + formula]])
         }
         XCTAssertEqual(Brew.family("mongodb-community@7.0"), "mongodb-community")
         XCTAssertEqual(try brew.install("mongodb-community@7.0").map(\.arguments), [
@@ -386,7 +386,7 @@ final class BrewTests: XCTestCase {
         XCTAssertNotNil(brew.installed("vendor/tools/php@8.5"))
         XCTAssertNil(brew.installed("php@8.5.12"))
         let plan = try await brew.installationPlan("php@8.5.12")
-        XCTAssertEqual(plan.map(\.arguments), [["version-install", "php@8.5.12"]])
+        XCTAssertEqual(plan.map(\.arguments), [["install", "--formula", "--skip-link", "dbbrew/versions/php@8.5.12"]])
     }
 
     func testExactPatchCannotUpgradeExistingBranchOrChooseDisabledOrThirdParty() async throws {
@@ -394,7 +394,7 @@ final class BrewTests: XCTestCase {
         try linkKeg("php@8.5", "8.5.11", "sbin/php-fpm")
         for name in ["php@8.5.12", "php@8.5.1", "php@8.4.9", "php@8.3.9", "php@8.2.32"] {
             let plan = try await brew.installationPlan(name)
-            XCTAssertEqual(plan.map(\.arguments), [["version-install", name]])
+            XCTAssertEqual(plan.map(\.arguments), [["install", "--formula", "--skip-link", "dbbrew/versions/" + name]])
         }
         let existing = try await brew.installationPlan("php@8.5.11")
         XCTAssertTrue(existing.isEmpty)
@@ -405,7 +405,7 @@ final class BrewTests: XCTestCase {
         try Data("#!/bin/sh\nexit 1\n".utf8).write(to: executable)
         let brew = Brew(executable: executable)
         let fallback = try await brew.installationPlan("nginx@1.26.3")
-        XCTAssertEqual(fallback.map(\.arguments), [["version-install", "nginx@1.26.3"]])
+        XCTAssertEqual(fallback.map(\.arguments), [["install", "--formula", "--skip-link", "dbbrew/versions/nginx@1.26.3"]])
         let explicit = try await brew.installationPlan("vendor/php/php@8.5.12")
         XCTAssertEqual(explicit.map(\.arguments), [["install", "--formula", "vendor/php/php@8.5.12"]])
         let ordinary = try await brew.installationPlan("mysql@8.4")

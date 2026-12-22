@@ -99,7 +99,10 @@ public enum Log {
 @MainActor
 public final class Runner {
     private var processes: [UUID: Process] = [:]
-    public init() {}
+    let historyCurl: URL
+
+    public init() { historyCurl = URL(fileURLWithPath: "/usr/bin/curl") }
+    init(historyCurl: URL) { self.historyCurl = historyCurl }
 
     public var active: Set<UUID> {
         processes = processes.filter { $0.value.isRunning }
@@ -113,7 +116,7 @@ public final class Runner {
         process.arguments = command.arguments
         let forBrew = command.executable == brew.executable
         var env = brew.processEnvironment(forBrew: forBrew)
-        if forBrew && ["install", "version-install"].contains(command.arguments.first ?? "") {
+        if forBrew && command.arguments.first == "install" {
             env = try brew.protectedEnvironment(env)
         }
         env.removeValue(forKey: "NGINX")
@@ -135,48 +138,24 @@ public final class Runner {
 
     public func execute(_ command: Command, log: URL, brew: Brew, label: String? = nil,
                         progress: ((String) -> Void)? = nil) async throws {
-        let args = command.arguments
-        let history: String?
-        if command.executable == brew.executable, args.count == 4, args[0] == "extract",
-           args[3] == "dbbrew/versions", args[1].hasPrefix("--version=") {
-            let requested = args[2] + "@" + args[1].dropFirst("--version=".count)
-            guard let formula = Brew.Formula(requested), formula.exactVersion != nil, formula.tap == nil else {
-                throw Problem(tr("无法验证历史版本。", "Invalid historical version."))
+        if command.executable == brew.executable {
+            let args = command.arguments
+            // Reject legacy history commands even if a caller constructs one directly.
+            if args.first == "extract" || args.first == "version-install" ||
+                (args.first == "tap" && args.contains { ["homebrew/core", "homebrew/homebrew-core"].contains($0.lowercased()) }) {
+                throw Problem(tr("已阻止可能下载整个仓库的命令。", "Blocked a command that could download a full repository."))
             }
-            let dir = try await localTap("versions", log: log, brew: brew)
-            let file = dir.appendingPathComponent(requested + ".rb")
-            if FileManager.default.fileExists(atPath: file.path) {
-                guard file.resolvingSymlinksInPath().path == file.path else {
-                    throw Problem(tr("已有配方是符号链接，已停止。", "Existing formula is a symbolic link."))
-                }
-                return
-            }
-            history = requested
-        } else if args.count == 2, args[0] == "version-install" {
-            history = args[1]
-        } else { history = nil }
+        }
+        if let name = command.historicalFormula {
+            try await prepareHistory(name, log: log, brew: brew, progress: progress)
+        }
         if let recipe = command.recipe {
             try await prepare(recipe, log: log, brew: brew)
         }
+        try Task.checkCancellation()
         let title = label ?? command.executable.lastPathComponent
-        guard let failure = try await attempt(command, log: log, brew: brew, label: title) else { return }
-        // Only a confirmed historical install may need a local history clone.
-        // Ignore older failures, ordinary build errors and third-party taps.
-        guard command.executable == brew.executable, let history,
-              let family = Brew.family(history), family != "mongodb-community",
-              VersionEntry(formula: history).isHistorical,
-              failure.output.contains("This command requires the tap homebrew/core.") ||
-                failure.output.contains("homebrew/core is a shallow clone") else {
+        if let failure = try await attempt(command, log: log, brew: brew, label: title) {
             throw failure.problem
-        }
-        progress?(tr("正在下载 homebrew/core 历史记录…", "Downloading homebrew/core history…"))
-        let tap = Command(brew.executable, ["tap", "--force", "homebrew/core"])
-        if let failed = try await attempt(tap, log: log, brew: brew, label: "brew tap --force homebrew/core") {
-            throw Problem(tr("下载 homebrew/core 失败，已停止安装 \(history)。", "Could not download homebrew/core. Installation of \(history) stopped.") + "\n" + failed.summary)
-        }
-        progress?(tr("正在重新安装 \(history)…", "Retrying installation of \(history)…"))
-        if let failed = try await attempt(command, log: log, brew: brew, label: title) {
-            throw failed.problem
         }
     }
 

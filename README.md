@@ -145,7 +145,8 @@ try_files $uri $uri/ /index.php?$query_string;
 - 点开「版本」时，应用先列出本机安装项，再按服务调用 `brew search` 和 `brew info`。查询按服务名访问 GitHub 上的 Homebrew 公式历史或 MongoDB 官方 Tap，网络不可用时仍可使用本机版本、上次查询结果和手动输入。搜索框支持版本号与 Homebrew 公式，例如 `mysql@8.4`、`postgresql@17`、`php@8.3`、`nginx@1.26.3`。MySQL 也支持四段版本号。历史版本可能需要源码构建，能否成功取决于本机 Homebrew、系统和公式。历史版本需自行维护。MongoDB 的上游版本来源为官方 mongodb/brew。第三方 Tap 仅使用可信来源。
 - **指定 PHP 8 补丁版** 例如 `php@8.5.12`，先查找已安装的相同版本。有 OpenSSL 和 pkgconf 时，通过本机 Brew 的版本化配方安装官方 PHP 源码，生成 CLI 和 FPM，保留原有 PHP 链接。[8.5.12](https://www.php.net/releases/index.php?json&version=8.5.12) 和 [8.6.1](https://www.php.net/releases/index.php?json&version=8.6.1) 的官方 SHA-256 已随配方保存，其余补丁版在安装时向 PHP 官网获取校验值。如果缺少构建工具或校验值，会尝试完全匹配的 Brew 配方。无法确认时停止，不会切换到其它补丁版或克隆 `homebrew/core`。
 - **PHP 源码备用地址** 与 Homebrew 预编译包分开。8.5.12 可使用上海交大、清华、腾讯云、南大和 PHP 官网，优先匹配所选镜像。8.6.1 优先从 PHP 官网下载，备用地址使用指定提交的 PHP 发行包。Oniguruma 使用独立的备用源。Homebrew 对每个文件校验 SHA-256。
-- **其它历史版本** 优先匹配官方提供的同版本软件包。需要提取时使用 `brew extract` 写入 `dbbrew/versions`，再以 `--skip-link` 安装。若提取历史版本时 Homebrew 提示缺少 `homebrew/core` 或其 Git 历史不完整，应用会运行 `brew tap --force homebrew/core`，成功后只重试原版本一次。历史仓库下载量较大。安装失败可在该行的「…」菜单选择「查看安装日志」。
+- **其他历史版本** 优先使用已安装的同版本，或匹配 Homebrew 当前提供的同版本配方。如果仍然需要历史配方，应用会先检查本机的 `dbbrew/versions`，再按文件路径查询 [Homebrew 官方仓库](https://github.com/Homebrew/homebrew-core) 的提交记录。匹配到准确版本后，只读取该提交中的一个配方文件，核对配方名称、源码版本和校验值格式，去除原版预编译包信息，再通过 `--skip-link` 安装。
+- **下载范围** 一次安装最多查询 3 页提交记录，每页最多 100 条、4 MiB。单个配方文件上限为 256 KiB。已缓存且通过检查的配方可以复用。查不到准确版本、GitHub 限流、网络异常或文件校验失败时，安装会停止。应用不会自动克隆 `homebrew/core`、补齐浅克隆或改装其他版本，也不会清理用户已有的仓库。Homebrew 仍需按安装计划下载源码、依赖或预编译包，这些文件不计入配方大小。
 - 不同版本或同版多开使用独立端口。Nginx 配置面向 1.19.5 及以上，默认 HTTP 80、HTTPS 443。程序独立启动 Homebrew 提供的可执行文件，不接管已经运行的 brew services。
 - 数据库请选择空的专用目录或本应用已经初始化的兼容目录。引擎数据在所选目录的 `store/`，保留整个目录及隐藏标识。切换目录不会自动搬迁，移除配置不会删除数据或卸载 Brew 软件包。已有外部数据库请通过导出和导入迁移。
 - [Memcached](Preview/Memcached.png) 在「数据库」中按需安装。默认监听 `127.0.0.1:11211`，关闭 UDP，缓存容量默认 64 MB。可以分配不同的端口和容量同时运行多个版本。缓存仅保存在内存中，停止后清空。

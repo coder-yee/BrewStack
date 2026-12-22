@@ -53,8 +53,16 @@ final class BrewNetworkTests: XCTestCase {
         XCTAssertNil(changed["NO_PROXY"])
     }
 
+    func testBrewChildrenDoNotInheritOptOutOfAPIMode() {
+        let brew = Brew(executable: root.appendingPathComponent("bin/brew"))
+        let key = "HOMEBREW_NO_INSTALL_FROM_API"
+        let env = [key: "1"]
+        XCTAssertNil(brew.processEnvironment(forBrew: true, inherited: env)[key])
+        XCTAssertEqual(brew.processEnvironment(forBrew: false, inherited: env)[key], "1")
+    }
+
     @MainActor
-    func testSearchInstallTapAndHistoryRetryShareNetworkWithoutChangingOtherChildren() async throws {
+    func testSearchAndInstallShareNetworkWithoutChangingOtherChildren() async throws {
         // Record the effective environment inside each child. No command delegates to the host brew.
         let script = #"""
         printf '%s\n' "$1" >> "$0.calls"
@@ -67,12 +75,6 @@ final class BrewNetworkTests: XCTestCase {
           search) printf '%s\n' php ;;
           info) printf '%s\n' '{"formulae":[{"full_name":"php","versions":{"stable":"8.6.0"}}]}' ;;
           install) [ "$3" = "php" ] ;;
-          version-install)
-            if [ ! -f "$0.repaired" ]; then
-                echo 'This command requires the tap homebrew/core.' >&2
-                exit 1
-            fi ;;
-          tap) [ "$2" = "--force" ] && [ "$3" = "homebrew/core" ]; : > "$0.repaired" ;;
           *) exit 90 ;;
         esac
         """#
@@ -84,13 +86,11 @@ final class BrewNetworkTests: XCTestCase {
         XCTAssertEqual(entries, [VersionEntry(formula: "php", version: "8.6.0")])
         let runner = Runner()
         let log = root.appendingPathComponent("log")
-        for name in ["php", "php@8.5.12"] {
-            for command in try brew.install(name) {
-                try await runner.execute(command, log: log, brew: brew)
-            }
+        for command in try brew.install("php") {
+            try await runner.execute(command, log: log, brew: brew)
         }
         let calls = try String(contentsOf: binary.appendingPathExtension("calls"), encoding: .utf8)
-        XCTAssertEqual(calls, "search\ninfo\ninstall\nversion-install\ntap\nversion-install\n")
+        XCTAssertEqual(calls, "search\ninfo\ninstall\n")
         XCTAssertEqual(original.network, BrewNetwork())
         let other = try executable("mkcert", #"""
         [ "${HOMEBREW_API_DOMAIN-}" != "https://mirror.invalid/api" ]
