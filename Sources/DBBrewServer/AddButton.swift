@@ -20,14 +20,36 @@ struct AddButton: View {
             .opacity(enabled ? 1 : 0.47)
             .accessibilityHidden(true)
             .overlay {
-                AddControl(title: accessibilityTitle ?? title, primary: primary, action: action)
+                ButtonControl(title: accessibilityTitle ?? title, primary: primary, action: action)
             }
     }
 }
 
-private struct AddControl: NSViewRepresentable {
+/// Sidebar rows and settings segments keep their SwiftUI selection styling.
+/// The only interactive view is the AppKit button, even if SwiftUI restores
+/// focus after the window has chosen its initial responder.
+struct SelectionButton<Label: View>: View {
     let title: String
-    let primary: Bool
+    let selected: Bool
+    let action: () -> Void
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        label.accessibilityHidden(true).overlay {
+            let control = ButtonControl(title: title, selected: selected, action: action)
+            if #available(macOS 14, *) {
+                control.focusEffectDisabled()
+            } else {
+                control
+            }
+        }
+    }
+}
+
+private struct ButtonControl: NSViewRepresentable {
+    let title: String
+    var primary = false
+    var selected: Bool?
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
 
@@ -36,6 +58,7 @@ private struct AddControl: NSViewRepresentable {
         button.title = ""
         button.isBordered = false
         button.focusRingType = .none
+        button.cell?.focusRingType = .none
         button.target = button
         button.action = #selector(Control.trigger)
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -49,6 +72,7 @@ private struct AddControl: NSViewRepresentable {
     func updateNSView(_ button: Control, context: Context) {
         button.isEnabled = enabled
         button.setAccessibilityLabel(title)
+        if let selected { button.setAccessibilitySelected(selected) }
         button.activate = action
     }
 
@@ -63,7 +87,7 @@ private struct AddControl: NSViewRepresentable {
             // Initial focus and sheet dismissal can also advance the key view.
             // Draw the inset only for an actual Tab / Shift-Tab keystroke.
             let event = NSApp.currentEvent
-            keyboardFocus = event?.type == .keyDown && event?.keyCode == 48
+            keyboardFocus = event?.type == .keyDown && event?.keyCode == 48 && event?.window === window
                 && window?.keyViewSelectionDirection != .directSelection
             needsDisplay = true
             return true
@@ -77,6 +101,11 @@ private struct AddControl: NSViewRepresentable {
         }
 
         override func mouseDown(with event: NSEvent) {
+            // AppKit can leave the previous button focused after a click.
+            // Keep the next Space press on the button the user chose.
+            if let window, window.firstResponder is Control, window.firstResponder !== self {
+                window.makeFirstResponder(self)
+            }
             keyboardFocus = false
             needsDisplay = true
             super.mouseDown(with: event)

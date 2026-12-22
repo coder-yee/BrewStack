@@ -1,3 +1,4 @@
+import BrewCore
 import SwiftUI
 import XCTest
 @testable import DBBrewServer
@@ -11,7 +12,8 @@ final class InitialFocusTests: XCTestCase {
         let store = Store(root: root, detectBrew: { nil })
         store.page = .http
         store.busy = "Checking"
-        try await checkFocus(ContentView(store: store).frame(width: 930, height: 590)) { window in
+        try await checkFocus(ContentView(store: store).frame(width: 930, height: 590),
+                             choices: SectionID.allCases.map(\.title), selected: [SectionID.http.title]) { window in
             XCTAssertEqual(store.page, .http)
             try await press(" ", code: 49, in: window)
             XCTAssertEqual(store.page, .database, "The first Tab should reach the first sidebar item")
@@ -24,11 +26,21 @@ final class InitialFocusTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = Store(root: root, detectBrew: { nil })
-        try await checkFocus(SettingsView(store: store))
+        let system = tr("跟随系统", "System")
+        try await checkFocus(SettingsView(store: store),
+                             choices: [system, tr("浅色", "Light"), tr("深色", "Dark"), system, "中文", "English"],
+                             selected: [system, system])
     }
 
     @MainActor
-    private func checkFocus<V: View>(_ view: V, afterTab: (NSWindow) async throws -> Void = { _ in }) async throws {
+    private func buttons(in view: NSView) -> [NSButton] {
+        if let button = view as? NSButton { return [button] }
+        return view.subviews.flatMap { buttons(in: $0) }
+    }
+
+    @MainActor
+    private func checkFocus<V: View>(_ view: V, choices: [String], selected: [String],
+                                     afterTab: (NSWindow) async throws -> Void = { _ in }) async throws {
         let host = NSHostingView(rootView: view)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -42,7 +54,25 @@ final class InitialFocusTests: XCTestCase {
         let initial = try XCTUnwrap(window.firstResponder as? NSView)
         XCTAssertEqual(initial.focusRingType, .none)
         XCTAssertFalse(initial.canBecomeKeyView)
+        let controls = buttons(in: host).filter { choices.contains($0.accessibilityLabel() ?? "") }
+        XCTAssertEqual(controls.compactMap { $0.accessibilityLabel() }.sorted(), choices.sorted())
+        XCTAssertEqual(controls.filter { $0.isAccessibilitySelected() }.compactMap { $0.accessibilityLabel() }.sorted(),
+                       selected.sorted())
+        for button in controls {
+            XCTAssertEqual(button.focusRingType, .none)
+            XCTAssertEqual(button.cell?.focusRingType, NSFocusRingType.none)
+            XCTAssertTrue(button.keyEquivalent.isEmpty)
+        }
         if NSApp.isFullKeyboardAccessEnabled {
+            // A window or sheet can advance the key view after initial focus
+            // has already been set. This is not a Tab keystroke.
+            window.selectNextKeyView(nil)
+            let automatic = try XCTUnwrap(window.firstResponder as? NSView)
+            XCTAssertTrue(automatic.canBecomeKeyView)
+            XCTAssertTrue(controls.contains { $0 === automatic })
+            XCTAssertEqual(automatic.focusRingType, .none, "Automatic focus must not draw a system ring")
+            XCTAssertTrue(window.makeFirstResponder(initial))
+
             try await press("\t", code: 48, in: window)
             XCTAssertTrue((window.firstResponder as? NSView)?.canBecomeKeyView == true)
             try await afterTab(window)

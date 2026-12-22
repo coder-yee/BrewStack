@@ -106,14 +106,15 @@ struct ContentView: View {
             }.padding(.leading, 20).padding(.top, 44).padding(.bottom, 24)
             ForEach(SectionID.allCases) { page in
                 let selected = page == store.page
-                Button { store.page = page } label: {
+                let count = page == .php ? store.installedPHP.count : store.workspace.services.filter { page.matches($0.engine) }.count
+                let title = count > 0 ? "\(page.title), \(count)" : page.title
+                SelectionButton(title: title, selected: selected) { store.page = page } label: {
                     HStack(spacing: 10) {
                         Image(systemName: page.glyph).resizable().scaledToFit()
                             .frame(width: 16, height: 16).accessibilityHidden(true)
                         Text(page.title).font(.uiBody.weight(selected ? .semibold : .medium))
                             .lineLimit(1).minimumScaleFactor(0.9)
                         Spacer(minLength: 0)
-                        let count = page == .php ? store.installedPHP.count : store.workspace.services.filter { page.matches($0.engine) }.count
                         if count > 0 {
                             Text(String(count)).font(.uiSmall.monospacedDigit())
                         }
@@ -124,7 +125,7 @@ struct ContentView: View {
                     .overlay(alignment: .leading) {
                         if selected { Rectangle().fill(Color.brew).frame(width: 3) }
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                }
             }
             Spacer()
             Rule()

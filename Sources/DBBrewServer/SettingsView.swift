@@ -298,7 +298,9 @@ private struct Segments<Option: Hashable>: View {
                 let item = options[index]
                 let selected = item.value == selection
                 if index > 0 { Rectangle().fill(Color.outline).frame(width: 1) }
-                Button { selection = item.value } label: {
+                SelectionButton(title: item.label, selected: selected) {
+                    selection = item.value
+                } label: {
                     HStack(spacing: 6) {
                         if let icon = item.icon { Image(systemName: icon).accessibilityHidden(true) }
                         Text(item.label).fontWeight(selected ? .medium : .regular)
@@ -308,8 +310,6 @@ private struct Segments<Option: Hashable>: View {
                     .background(selected ? Color.selection : Color.input)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }.frame(height: 32).clipShape(shape).overlay(shape.strokeBorder(Color.outline))
     }
