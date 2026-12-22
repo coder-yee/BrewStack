@@ -1,6 +1,6 @@
 # PECL 扩展依赖清单
 
-适用于 DB Brew Server 的 macOS 版本，核对日期为 2026 年 12 月 19 日。
+适用于 DB Brew Server 的 macOS 版本，清单核对日期为 2026 年 12 月 19 日。2026 年 12 月 22 日更新了 memcached 的依赖检查说明。
 
 在「PHP 管理器」找到站点使用的 PHP，点击「管理扩展」→「在线安装」，选扩展和版本。**以所选发行版、编译选项和安装计划为准**。同一扩展的不同版本可能改变默认选项、所需库及 PHP 版本范围。
 
@@ -25,7 +25,7 @@
 | 扩展与参考发行版 | 必需库或默认配置 | 选配条件与 PHP 前置项 |
 | --- | --- | --- |
 | [memcache 8.2](https://pecl.php.net/package/memcache/8.2) | [zlib](https://formulae.brew.sh/formula/zlib)，默认使用 PHP `session` | `--disable-memcache-session` 可关闭会话支持。见[编译检查](https://github.com/php/pecl-caching-memcache/blob/master/config9.m4)。 |
-| [memcached 3.4.0](https://pecl.php.net/package/memcached/3.4.0) | [libmemcached](https://formulae.brew.sh/formula/libmemcached) 和 zlib。默认开启 `session` 和 SASL，需支持 SASL 的客户端库及 [cyrus-sasl](https://formulae.brew.sh/formula/cyrus-sasl) 头文件 | `--disable-memcached-sasl` 可关认证功能。协议支持另需 libevent，Zstd 支持需 zstd。选择序列化器时需要相应的 PHP `igbinary` 或 `msgpack` 2.0 以上及头文件。见 [PHP 手册](https://www.php.net/manual/en/memcached.requirements.php)和[编译检查](https://github.com/php-memcached-dev/php-memcached/blob/master/config.m4)。 |
+| [memcached 3.4.0](https://pecl.php.net/package/memcached/3.4.0) | [libmemcached](https://formulae.brew.sh/formula/libmemcached) 和 zlib。默认开启 `session` 和 SASL，客户端库需支持 SASL。优先使用已安装的库。缺少 zlib 或 [cyrus-sasl](https://formulae.brew.sh/formula/cyrus-sasl) 时，分别检查 macOS SDK 的头文件和链接文件，齐全的库直接复用。 | `--disable-memcached-sasl` 可关认证功能。协议支持另需 libevent，Zstd 支持需 zstd。选择序列化器时需要相应的 PHP `igbinary` 或 `msgpack` 2.0 以上及头文件。见 [PHP 手册](https://www.php.net/manual/en/memcached.requirements.php)和[编译检查](https://github.com/php-memcached-dev/php-memcached/blob/master/config.m4)。 |
 | [redis 6.3.0](https://pecl.php.net/package/redis/6.3.0) | 无。使用 PHP `hash`，默认开启 `session` 和 `json` 支持 | `--enable-redis-igbinary`、`--enable-redis-msgpack` 分别需要对应 PHP 模块及头文件，其中 msgpack 至少 2.0.3。开启 Zstd、LZ4 时分别需 [zstd](https://formulae.brew.sh/formula/zstd)、[lz4](https://formulae.brew.sh/formula/lz4)。LZF 可用包内实现，指定系统实现时需 [liblzf](https://formulae.brew.sh/formula/liblzf)。见[上游选项](https://github.com/phpredis/phpredis/blob/6.3.0/config.m4)。 |
 | [APCu](https://pecl.php.net/package/apcu)、[igbinary](https://pecl.php.net/package/igbinary)、[msgpack](https://pecl.php.net/package/msgpack) | 默认无 | 其他扩展需要集成 APCu 或使用 igbinary、msgpack 序列化时，还应核对所选 PHP 的扩展头文件和加载顺序。 |
 

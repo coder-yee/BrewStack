@@ -92,6 +92,7 @@ Memcached 停服会清空内存缓存。监护程序不能替代数据库备份�
 
 - **扩展** 打开[在线安装](Preview/PHP-Extensions-Dark.png)，搜索包名并选择发行版。目录来自 [PECL](https://pecl.php.net/packages.php)，按包作者声明的 PHP 版本范围筛选。若需额外功能，可展开「编译选项」，用空格分隔多个参数，如 `--enable-redis-igbinary --enable-redis-zstd`。
 - **安装依赖** 查看前置 PHP 扩展和 Homebrew 库的复用、启用、安装计划。点击「确认安装」才下载源码和补齐缺项。安装前会再次核对计划。若必须替换本机已有的版本或链接，且没有验证过的兼容配方，应用会停止。详见 [PECL 依赖清单](PECL依赖清单.md)。
+- **memcached 扩展** 默认保留 SASL 认证。若已安装编译工具，且 macOS SDK 能提供 zlib 和 SASL，通常只需补装 `libmemcached`。无需手动填写编译选项。
 - **已安装** 可启用、停用由本应用安装的扩展。PHP 内置模块和从其他配置加载的模块只显示状态。升级受管理的扩展时，在「在线安装」选择新版本，验证通过后替换原有加载指令。
 - **php.ini** 打开[配置编辑器](Preview/PHP-Ini-Dark.png)，通过 ⌘F 查找，点击「保存」或按 ⌘S 应用修改。文件夹图标在 Finder 中定位这份文件。请从编辑器保存，以便触发检查和自动重启。
 - **终端图标** 打开仅当前会话生效的 zsh。使用 `php -v`、`php --ini` 和 `php -m` 确认版本、加载文件及扩展。会话优先使用该版本的工具，不修改系统 PHP、Homebrew 的默认链接或 shell 配置文件。
@@ -172,4 +173,4 @@ Scripts/package.sh
 
 调试版另提供 `--test-install`。它会实际安装参数指定的软件，走与界面相同的预检流程，已安装的兼容版本会直接复用。发行版不包含验收命令。
 
-PECL 联网验证默认关闭。`DBBREW_PECL_LIVE=1 swift test` 会在临时目录下载并编译 APCu 和 Xdebug。另设 `DBBREW_PECL_DEPS=1` 可验证 Redis、igbinary、现有 zstd 和 YAML 依赖计划。若设置 `DBBREW_TEST_LIBYAML` 为临时 libyaml 前缀，还会实际构建 YAML 扩展。联网测试会执行上游的第三方代码，需要本机安装 PHP 8.5.12、Nginx 和相应编译工具。缺库时不会替用户升级或安装系统软件。
+PECL 联网验证默认关闭。`DBBREW_PECL_LIVE=1 swift test` 会在临时目录下载并编译 APCu 和 Xdebug。另设 `DBBREW_PECL_DEPS=1` 可验证 Redis、igbinary、现有 zstd 和 YAML 依赖计划。若设置 `DBBREW_TEST_LIBYAML` 为临时 libyaml 前缀，还会实际构建 YAML 扩展。设置 `DBBREW_TEST_LIBMEMCACHED` 为临时 libmemcached 前缀，可验证 memcached 3.4.0 在 CLI 与 PHP-FPM 中的加载以及站点的 SASL 支持。联网测试会执行上游的第三方代码，需要本机安装 PHP 8.5.12、Nginx 和相应编译工具。缺库时不会替用户升级或安装系统软件。

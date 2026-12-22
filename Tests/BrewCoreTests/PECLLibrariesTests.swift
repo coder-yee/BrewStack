@@ -35,7 +35,7 @@ final class PECLLibrariesTests: XCTestCase {
     }
 
     private func check(_ name: String, _ options: [String] = []) throws -> PECLLibraries {
-        try PECLLibraries(package: name, version: "6.3.0", options: options, brew: brew)
+        try PECLLibraries(package: name, version: "6.3.0", options: options, brew: brew, sdk: nil)
     }
 
     func testBuildToolsAreResolvedWithoutGlobalLinks() throws {
@@ -62,6 +62,48 @@ final class PECLLibrariesTests: XCTestCase {
         XCTAssertEqual(try check("mongodb", ["--with-mongodb-sasl=cyrus"]).missing, ["cyrus-sasl"])
         XCTAssertEqual(try check("memcached", ["--disable-memcached-sasl"]).missing, ["libmemcached", "zlib"])
         XCTAssertEqual(try check("event", ["--without-event-openssl"]).missing, ["libevent"])
+    }
+
+    func testMemcachedReusesActiveMacOSSDK() throws {
+        try tools()
+        let sdk = URL(fileURLWithPath: try PECLBuild.toolchain().sdk)
+        let usr = sdk.appendingPathComponent("usr")
+        for file in ["include/zlib.h", "lib/libz.tbd", "include/sasl/sasl.h", "lib/libsasl2.tbd"] {
+            guard fm.isReadableFile(atPath: usr.appendingPathComponent(file).path) else {
+                throw XCTSkip("Active SDK does not provide " + file)
+            }
+        }
+        let plan = try PECLLibraries(package: "memcached", version: "3.4.0", options: [], brew: brew)
+        XCTAssertEqual(plan.missing, ["libmemcached"])
+        XCTAssertEqual(plan.options, ["--with-zlib-dir=" + usr.path])
+        XCTAssertEqual(plan.prefixes.count, 2)
+        XCTAssertNoThrow(try PECLBuild.dependencyEnvironment(plan.prefixes, brew: brew))
+    }
+
+    func testMemcachedChecksSDKFilesIndependentlyAndHonorsExplicitPrefixes() throws {
+        try tools()
+        let sdk = try install("fixture", ["usr/include/zlib.h", "usr/lib/libz.tbd", "usr/include/sasl/sasl.h"])
+        func plan(_ flags: [String] = []) throws -> PECLLibraries {
+            try PECLLibraries(package: "memcached", version: "3.4.0", options: flags, brew: brew, sdk: sdk.path)
+        }
+        XCTAssertEqual(try plan().missing, ["libmemcached", "cyrus-sasl"])
+        XCTAssertEqual(try plan(["--disable-memcached-sasl"]).missing, ["libmemcached"])
+        let outside = root.appendingPathComponent("escape.tbd")
+        try Data().write(to: outside)
+        let sasl = sdk.appendingPathComponent("usr/lib/libsasl2.tbd")
+        try fm.createSymbolicLink(at: sasl, withDestinationURL: outside)
+        XCTAssertTrue(try plan().missing.contains("cyrus-sasl"))
+        try fm.removeItem(at: sasl)
+        try Data().write(to: sasl)
+        XCTAssertEqual(try plan().missing, ["libmemcached"])
+        XCTAssertThrowsError(try plan(["--with-zlib-dir=" + root.path]))
+        let custom = try install("private-zlib", ["include/zlib.h", "lib/libz.dylib"])
+        XCTAssertTrue(try plan(["--with-zlib-dir=" + custom.path]).options.isEmpty)
+        let keg = try install("zlib", ["include/zlib.h", "lib/libz.dylib"])
+        XCTAssertEqual(try plan().options, ["--with-zlib-dir=" + keg.path])
+        try fm.removeItem(at: keg)
+        try fm.removeItem(at: sdk.appendingPathComponent("usr/include/zlib.h"))
+        XCTAssertEqual(try plan().missing, ["libmemcached", "zlib"])
     }
 
     func testVersionedDylibCustomPathAndHeaderValidation() throws {

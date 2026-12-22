@@ -31,7 +31,7 @@ public struct PECLPlan: Equatable, Sendable {
         }
         _ = try PECLBuild.arguments(defaults: [], options: options,
                                     phpConfig: profile.prefix.appendingPathComponent("bin/php-config"))
-        _ = try PECLBuild.toolchain()
+        let sdk = try PECLBuild.toolchain().sdk
         let inventory = try await profile.inventory()
         let entries = PECLConfiguration(try await profile.load()).entries
         let key = PECLDependencyGraph.moduleKey(release.package)
@@ -45,7 +45,7 @@ public struct PECLPlan: Equatable, Sendable {
         var targets = Set<String>(), reused = Set<String>()
         for step in graph.steps where !graph.enable.contains(where: { $0.lowercased() == step.release.package.lowercased() }) {
             let libraries = try PECLLibraries(package: step.release.package, version: step.release.version,
-                                             options: step.release == release ? options : [], brew: brew, phpPrefix: profile.prefix)
+                                             options: step.release == release ? options : [], brew: brew, phpPrefix: profile.prefix, sdk: sdk)
             targets.formUnion(libraries.missing)
             reused.formUnion(libraries.reused)
         }

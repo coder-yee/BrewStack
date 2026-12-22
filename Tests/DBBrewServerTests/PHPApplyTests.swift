@@ -88,9 +88,10 @@ final class PHPApplyTests: XCTestCase {
         let code = """
         <?php
         $modules = [];
-        foreach (['apcu', 'xdebug', 'redis', 'igbinary', 'yaml'] as $name) {
+        foreach (['apcu', 'xdebug', 'redis', 'igbinary', 'yaml', 'memcached'] as $name) {
             $modules[$name] = extension_loaded($name) ? (string)phpversion($name) : '';
         }
+        $modules['memcached-sasl'] = defined('Memcached::HAVE_SASL') && Memcached::HAVE_SASL ? 'yes' : 'no';
         echo json_encode(['version'=>PHP_VERSION, 'ini'=>php_ini_loaded_file(),
                           'limit'=>ini_get('memory_limit'), 'modules'=>$modules]);
         """
@@ -207,6 +208,27 @@ final class PHPApplyTests: XCTestCase {
                 if let other { XCTAssertEqual(try fpm(other), otherPID) }
             }
             print("PASS \(release.id) in PHP \(php.version), CLI and FPM on/off/on")
+        }
+    }
+
+    @MainActor
+    func testLiveMemcachedWithPrivateLibrary() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["DBBREW_TEST_LIBMEMCACHED"] else {
+            throw XCTSkip("Provide a temporary libmemcached prefix to exercise the actual memcached build")
+        }
+        try await exercise(live: true) { store, web, php, _ in
+            let brew = try XCTUnwrap(store.brew)
+            let profile = store.profile(for: php)
+            let release = PECLRelease(package: "memcached", version: "3.4.0", stability: "stable")
+            let flags = ["--with-libmemcached-dir=" + directory]
+            let plan = try await PECLPlan.resolve(release, options: flags, profile: profile, brew: brew)
+            guard plan.brewInstalls.isEmpty else { throw XCTSkip("Requires existing build tools and SDK libraries") }
+            try await store.installPECL(release, options: flags, for: php, approved: plan)
+            let cli = try await profile.inventory()
+            let site = try page(web)
+            XCTAssertEqual(cli.modules["memcached"], release.version)
+            XCTAssertEqual(site.modules["memcached"], release.version)
+            XCTAssertEqual(site.modules["memcached-sasl"], "yes")
         }
     }
 

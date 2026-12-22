@@ -10,8 +10,14 @@ public struct PECLLibraries: Equatable, Sendable {
     public private(set) var reused: [String] = []
 
     public init(package: String, version: String, options flags: [String], brew: Brew, phpPrefix: URL? = nil) throws {
+        let sdk = package.lowercased() == "memcached" ? try PECLBuild.toolchain().sdk : nil
+        try self.init(package: package, version: version, options: flags, brew: brew, phpPrefix: phpPrefix, sdk: sdk)
+    }
+
+    init(package: String, version: String, options flags: [String], brew: Brew, phpPrefix: URL? = nil, sdk: String?) throws {
         // Validate before requesting any installation, including build tools.
-        _ = try PECLBuild.arguments(defaults: [], options: flags, phpConfig: URL(fileURLWithPath: "/php-config"))
+        let phpConfig = URL(fileURLWithPath: "/php-config")
+        _ = try PECLBuild.arguments(defaults: [], options: flags, phpConfig: phpConfig)
         var values: [String: String] = [:]
         for flag in flags {
             let parts = flag.dropFirst(2).split(separator: "=", maxSplits: 1)
@@ -27,7 +33,8 @@ public struct PECLLibraries: Equatable, Sendable {
         }
         var invalidPrefix: String?
         func need(_ formula: String, _ header: String, _ libs: [String], _ option: String? = nil,
-                  alternatives: [String] = [], otherHeaders: [String] = [], tools: [String] = []) {
+                  alternatives: [String] = [], otherHeaders: [String] = [], tools: [String] = [],
+                  allowSDK: Bool = false) {
             // Explicit absolute prefixes are already part of the user's build
             // instructions. Never install a second copy behind their back.
             if let option, let custom = values[option], custom.hasPrefix("/") {
@@ -46,6 +53,19 @@ public struct PECLLibraries: Equatable, Sendable {
                         if let option { self.options.append("--" + option + "=" + keg.path) }
                         return
                     }
+                }
+            }
+            // clang already uses SDKROOT. Keep SDK paths out of the Cellar search
+            // paths, but tell configure where to find headers it checks directly.
+            if allowSDK, let sdk {
+                let root = URL(fileURLWithPath: sdk).resolvingSymlinksInPath()
+                let files = ["usr/" + header] + libs.map { "usr/lib/lib\($0).tbd" }
+                let args = option.map { ["--" + $0 + "=" + sdk + "/usr"] } ?? []
+                if files.allSatisfy({ Self.readable($0, under: root) }),
+                   (try? PECLBuild.arguments(defaults: [], options: args, phpConfig: phpConfig)) != nil {
+                    self.options += args
+                    reused.append(formula + " (macOS SDK)")
+                    return
                 }
             }
             if !missing.contains(formula) { missing.append(formula) }
@@ -74,10 +94,14 @@ public struct PECLLibraries: Equatable, Sendable {
             need(formula, "include/openssl/ssl.h", ["ssl", "crypto"], option,
                  alternatives: majors.isEmpty ? ["openssl@4"] : [])
         }
-        func zlib(_ option: String? = nil) { need("zlib", "include/zlib.h", ["z"], option) }
+        func zlib(_ option: String? = nil, allowSDK: Bool = false) {
+            need("zlib", "include/zlib.h", ["z"], option, allowSDK: allowSDK)
+        }
         func zstd(_ option: String? = nil) { need("zstd", "include/zstd.h", ["zstd"], option) }
         func lz4(_ option: String? = nil) { need("lz4", "include/lz4.h", ["lz4"], option) }
-        func sasl() { need("cyrus-sasl", "include/sasl/sasl.h", ["sasl2"]) }
+        func sasl(allowSDK: Bool = false) {
+            need("cyrus-sasl", "include/sasl/sasl.h", ["sasl2"], allowSDK: allowSDK)
+        }
 
         let key = package.lowercased()
         switch key {
@@ -92,8 +116,8 @@ public struct PECLLibraries: Equatable, Sendable {
             zlib("with-zlib-dir")
         case "memcached":
             need("libmemcached", "include/libmemcached/memcached.h", ["memcached"], "with-libmemcached-dir")
-            zlib("with-zlib-dir")
-            if enabled("enable-memcached-sasl", true) { sasl() }
+            zlib("with-zlib-dir", allowSDK: true)
+            if enabled("enable-memcached-sasl", true) { sasl(allowSDK: true) }
             if enabled("with-zstd") { zstd() }
             if enabled("enable-memcached-protocol") {
                 need("libevent", "include/event2/event.h", ["event"], alternatives: ["dbbrew-libevent@2.1.13"])
@@ -212,14 +236,16 @@ public struct PECLLibraries: Equatable, Sendable {
         return keg
     }
 
+    private static func readable(_ name: String, under base: URL) -> Bool {
+        let url = base.appendingPathComponent(name).resolvingSymlinksInPath()
+        return url.path.hasPrefix(base.path + "/") && FileManager.default.isReadableFile(atPath: url.path) &&
+            (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+    }
+
     private static func complete(_ keg: URL, headers: [String], libraries: [String], tools: [String]) -> Bool {
         let fm = FileManager.default
         let base = keg.resolvingSymlinksInPath()
-        func valid(_ name: String) -> Bool {
-            let url = base.appendingPathComponent(name).resolvingSymlinksInPath()
-            return url.path.hasPrefix(base.path + "/") && fm.isReadableFile(atPath: url.path) &&
-                (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-        }
+        func valid(_ name: String) -> Bool { readable(name, under: base) }
         guard headers.contains(where: valid),
               tools.allSatisfy({ valid($0) && fm.isExecutableFile(atPath: base.appendingPathComponent($0).path) }) else { return false }
         if libraries.isEmpty { return true }
