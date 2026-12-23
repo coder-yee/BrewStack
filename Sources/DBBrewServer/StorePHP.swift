@@ -119,8 +119,8 @@ extension Store {
             }
             busy = tr("正在编译 \(label)…", "Building \(label)…")
             let modules = try await PECLBuild.build(archive: archive, package: release.package, version: release.version,
-                prefix: profile.prefix, brew: brew, directory: build, options: native.options + flags, log: profile.log,
-                dependencyPrefixes: native.prefixes, extensionIncludes: headers)
+                prefix: profile.prefix, brew: brew, directory: build, options: native.buildOptions(flags), log: profile.log,
+                dependencyPrefixes: native.prefixes, extensionIncludes: headers, loadedModules: Set(inventory.modules.keys))
             try Task.checkCancellation()
             busy = tr("正在验证 \(label)…", "Verifying \(label)…")
             let destination = profile.extensions.appendingPathComponent(UUID().uuidString)

@@ -1,6 +1,28 @@
 import SwiftUI
 import BrewCore
 
+// Completing an install locks only this selection. Refreshing dependencies
+// must not unlock it, while explicitly choosing even the same version must.
+struct PECLInstallSelection {
+    private(set) var release: PECLRelease?
+    private(set) var completed = false
+    private(set) var revision = 0
+    var canInstall: Bool { release != nil && !completed }
+
+    mutating func select(_ choice: PECLRelease?) {
+        release = choice
+        completed = false
+        refresh()
+    }
+
+    mutating func didInstall() {
+        completed = true
+        refresh()
+    }
+
+    mutating func refresh() { revision += 1 }
+}
+
 struct PHPExtensions: View {
     @ObservedObject var store: Store
     let php: PHPVersion
@@ -13,7 +35,9 @@ struct PHPExtensions: View {
     @State private var packages: [String] = []
     @State private var selected: String?
     @State private var releases: [PECLRelease] = []
-    @State private var selection: PECLRelease?
+    @State private var installSelection = PECLInstallSelection()
+    @State private var installing = false
+    private var selection: PECLRelease? { installSelection.release }
     @State private var loaded: [String: String] = [:]
     @State private var runtimeVersion: String?
     @State private var managed: [PECLConfiguration.Entry] = []
@@ -23,8 +47,7 @@ struct PHPExtensions: View {
         let flags: [String]
         let revision: Int
     }
-    @State private var planRevision = 0
-    private var request: Request { Request(release: selection, flags: flags, revision: planRevision) }
+    private var request: Request { Request(release: selection, flags: flags, revision: installSelection.revision) }
     private var ready: Bool { plan != nil && plan?.release == selection && plan?.options == flags }
     @State private var loading = false
     @State private var reading = false
@@ -38,7 +61,8 @@ struct PHPExtensions: View {
     @State private var revision = 0
     private var profile: PHPProfile { store.profile(for: php) }
     private var catalog: PECLCatalog { PECLCatalog(network: store.brew?.network ?? BrewNetwork()) }
-    private var pending: Bool { store.busy != nil }
+    private var pending: Bool { installing || store.busy != nil }
+    private var canInstall: Bool { installSelection.canInstall && ready && !pending && !reading && !checking }
     private var flags: [String] { options.split(whereSeparator: \.isWhitespace).map(String.init) }
     private var matches: [String] { packages.filter(matchesQuery) }
     private func matchesQuery(_ name: String) -> Bool {
@@ -97,7 +121,7 @@ struct PHPExtensions: View {
         .onChange(of: query) { _ in
             if !local, let selected, !matchesQuery(selected) {
                 self.selected = nil
-                self.selection = nil
+                installSelection.select(nil)
                 notice = nil
                 failure = nil
             }
@@ -120,14 +144,14 @@ struct PHPExtensions: View {
                     ForEach(matches, id: \.self) { package in
                         Button {
                             if selected != package {
-                                selection = nil
+                                installSelection.select(nil)
                                 releases = []
                                 selected = package
                                 options = ""
                                 advanced = false
                                 notice = nil
-                            } else if failure != nil {
-                                planRevision += 1
+                            } else if installSelection.completed || failure != nil {
+                                choose(selection)
                             }
                         } label: {
                             HStack {
@@ -165,9 +189,7 @@ struct PHPExtensions: View {
                                 choices: releases.map { $0.version + "  ·  " + $0.stability },
                                 index: selection.flatMap { releases.firstIndex(of: $0) }) { index in
                         guard releases.indices.contains(index) else { return }
-                        plan = nil
-                        notice = nil
-                        selection = releases[index]
+                        choose(releases[index])
                     }
                     DisclosureGroup(tr("编译选项", "Configure options"), isExpanded: $advanced) {
                         ValueField(label: tr("编译选项", "Configure options"), value: $options,
@@ -262,8 +284,8 @@ struct PHPExtensions: View {
                 .keyboardShortcut(.cancelAction).disabled(pending)
             if !local {
                 Button(tr("安装", "Install")) { confirmed = true }
-                    .buttonStyle(ControlButton(primary: true))
-                    .disabled(!ready || selection == nil || pending || reading || checking)
+                    .buttonStyle(ControlButton(primary: !installSelection.completed))
+                    .disabled(!canInstall)
             }
         }.padding(.horizontal, 16).frame(height: 64)
     }
@@ -283,13 +305,13 @@ struct PHPExtensions: View {
             selected = "imagick"
             loaded = ["apcu": "5.1.28"]
             releases = ["3.8.0", "3.7.0"].map { PECLRelease(package: "imagick", version: $0, stability: "stable") }
-            selection = releases.first
+            installSelection.select(releases.first)
             return
         }
         #endif
         loading = true
         selected = nil
-        selection = nil
+        installSelection.select(nil)
         failure = nil
         notice = nil
         defer { if !Task.isCancelled { loading = false } }
@@ -313,7 +335,7 @@ struct PHPExtensions: View {
             let versions = try await catalog.releases(for: package, phpVersion: runtimeVersion ?? php.version)
             try Task.checkCancellation()
             releases = versions
-            selection = versions.first(where: { $0.stability == "stable" }) ?? versions.first
+            installSelection.select(versions.first(where: { $0.stability == "stable" }) ?? versions.first)
         } catch { if !Task.isCancelled { failure = error.localizedDescription } }
     }
 
@@ -359,15 +381,23 @@ struct PHPExtensions: View {
         } catch { if !Task.isCancelled { failure = error.localizedDescription } }
     }
 
+    private func choose(_ choice: PECLRelease?) {
+        plan = nil
+        notice = nil
+        installSelection.select(choice)
+    }
+
     private func install() {
-        guard let choice = selection, let plan, ready else { return }
+        guard let choice = selection, let plan, canInstall else { return }
+        installing = true
         failure = nil
         notice = nil
         Task {
+            defer { installing = false }
             do {
                 try await store.installPECL(choice, options: flags, for: php, approved: plan)
+                installSelection.didInstall()
                 try await refreshInstalled()
-                planRevision += 1
                 notice = tr("\(choice.id) 已启用", "\(choice.id) enabled")
             } catch { failure = error.localizedDescription }
         }
@@ -380,7 +410,7 @@ struct PHPExtensions: View {
             do {
                 try await store.setPECL(entry.package, enabled: enabled, for: php)
                 try await refreshInstalled()
-                planRevision += 1
+                installSelection.refresh()
                 notice = enabled ? tr("已启用 \(entry.package)", "Enabled \(entry.package)") : tr("已停用 \(entry.package)", "Disabled \(entry.package)")
             } catch { failure = error.localizedDescription }
         }

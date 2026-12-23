@@ -106,6 +106,80 @@ final class PECLLibrariesTests: XCTestCase {
         XCTAssertEqual(try plan().missing, ["libmemcached", "zlib"])
     }
 
+    func testOtherExtensionsResolveOnlySupportedSDKLibraries() throws {
+        try tools()
+        let sdk = try install("fixture", ["usr/include/zlib.h", "usr/lib/libz.tbd", "usr/include/sasl/sasl.h",
+                                           "usr/lib/libsasl2.tbd", "usr/include/tidy/tidy.h", "usr/lib/libtidy.tbd",
+                                           "usr/include/curl/curl.h", "usr/lib/libcurl.tbd", "usr/include/sqlite3.h",
+                                           "usr/lib/libsqlite3.tbd", "usr/include/uuid/uuid.h"])
+        func plan(_ package: String, _ flags: [String] = []) throws -> PECLLibraries {
+            try PECLLibraries(package: package, version: "6.3.1", options: flags, brew: brew, sdk: sdk.path)
+        }
+        for (package, flag) in [("memcache", "with-zlib-dir"), ("pecl_http", "with-http-zlib-dir"),
+                                ("tidy", "with-tidy")] {
+            let result = try plan(package)
+            XCTAssertTrue(result.missing.isEmpty, package)
+            XCTAssertEqual(result.options, ["--" + flag + "=" + sdk.path + "/usr"], package)
+            XCTAssertEqual(result.prefixes.count, 2)
+            XCTAssertThrowsError(try plan(package, ["--" + flag + "=" + root.path]))
+        }
+        let mongo = try plan("mongodb", ["--with-mongodb-zlib=system", "--with-mongodb-sasl=cyrus"])
+        XCTAssertEqual(mongo.missing, [])
+        XCTAssertTrue(mongo.options.isEmpty)
+        XCTAssertTrue(try plan("mongodb", ["--with-mongodb-sasl"]).missing.isEmpty)
+        XCTAssertEqual(try plan("openswoole", ["--enable-hook-curl"]).missing, [])
+        XCTAssertEqual(try plan("uuid").missing, ["util-linux"])
+        XCTAssertEqual(try plan("zip").missing, ["libzip"])
+        XCTAssertEqual(try plan("mongodb", ["--with-mongodb-ssl=openssl"]).missing, ["openssl@3"])
+        try fm.removeItem(at: sdk.appendingPathComponent("usr/lib/libz.tbd"))
+        XCTAssertEqual(try plan("memcache").missing, ["zlib"])
+        XCTAssertEqual(try plan("pecl_http").missing, ["zlib"])
+        XCTAssertEqual(try plan("mongodb", ["--with-mongodb-zlib=system", "--with-mongodb-sasl=cyrus"]).missing, ["zlib"])
+        XCTAssertTrue(try plan("mongodb", ["--with-mongodb-zlib=bundled", "--without-mongodb-sasl"]).missing.isEmpty)
+    }
+
+    func testMongoDBSystemDriverSkipsBundledDriverDependencies() throws {
+        try tools()
+        let flags = ["--with-mongodb-system-libs", "--with-mongodb-sasl=cyrus", "--with-mongodb-ssl=openssl",
+                     "--with-mongodb-zlib=system", "--with-mongodb-snappy", "--with-mongodb-zstd"]
+        XCTAssertEqual(try check("mongodb", flags).missing, ["mongo-c-driver"])
+        XCTAssertEqual(try check("mongodb", ["--with-mongodb-sasl"]).missing, ["cyrus-sasl"])
+        XCTAssertTrue(try check("pecl_http", ["--without-http-zlib-dir"]).missing.isEmpty)
+    }
+
+    func testSDKPrefixesSurviveBareFlagsAndRespectExplicitOverrides() throws {
+        try tools()
+        let sdk = try install("sdk", ["usr/include/zlib.h", "usr/lib/libz.tbd"])
+        let phpConfig = root.appendingPathComponent("bin/php-config")
+        for flag in ["--with-zlib-dir", "--with-zlib-dir=yes"] {
+            let flags = ["--without-zlib-dir", flag]
+            let plan = try PECLLibraries(package: "memcache", version: "8.2", options: flags, brew: brew, sdk: sdk.path)
+            let args = try PECLBuild.arguments(defaults: [], options: plan.buildOptions(flags), phpConfig: phpConfig)
+            XCTAssertEqual(Array(args.dropFirst()), ["--with-zlib-dir=" + sdk.path + "/usr"])
+        }
+        let keg = try install("custom-zlib", ["include/zlib.h", "lib/libz.dylib"])
+        let flags = ["--with-zlib-dir=" + keg.path]
+        let custom = try PECLLibraries(package: "memcache", version: "8.2", options: flags, brew: brew, sdk: sdk.path)
+        XCTAssertEqual(custom.buildOptions(flags), flags)
+    }
+
+    func testSwooleOptionsAndOAuthUseOnlyCompatibleSDKProbes() throws {
+        try tools()
+        let sdk = try install("sdk", ["usr/include/curl/curl.h", "usr/include/curl/easy.h", "usr/lib/libcurl.tbd",
+                                      "usr/include/sqlite3.h", "usr/lib/libsqlite3.tbd"])
+        let flags = ["--enable-swoole-sqlite", "--enable-swoole-curl", "--disable-brotli"]
+        let plan = try PECLLibraries(package: "swoole", version: "6.3.1", options: flags, brew: brew, sdk: sdk.path)
+        XCTAssertTrue(plan.missing.isEmpty)
+        XCTAssertTrue(plan.reused.contains("curl (macOS SDK)"))
+        XCTAssertTrue(plan.reused.contains("sqlite (macOS SDK)"))
+        XCTAssertEqual(try check("openswoole", flags + ["--enable-cares"]).missing, ["c-ares"])
+        XCTAssertEqual(try check("swoole", ["--disable-brotli", "--enable-hook-curl"]).missing, [])
+        for (version, missing) in [("2.0.10", []), ("2.0.9", ["curl"])] {
+            let oauth = try PECLLibraries(package: "oauth", version: version, options: ["--with-curl"], brew: brew, sdk: sdk.path)
+            XCTAssertEqual(oauth.missing, missing)
+        }
+    }
+
     func testVersionedDylibCustomPathAndHeaderValidation() throws {
         try tools()
         let prefix = try install("libyaml", ["include/yaml.h", "lib/libyaml-0.2.dylib", "lib/pkgconfig/yaml-0.1.pc"])

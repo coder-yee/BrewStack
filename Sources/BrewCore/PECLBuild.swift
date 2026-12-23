@@ -28,8 +28,9 @@ public enum PECLBuild {
 
     // macOS bsdtar with numeric owners and C locale. Reject links, devices,
     // traversal, expansion bombs and duplicate files before writing members.
-    static func checkListing(_ listing: String) throws {
+    static func checkListing(_ listing: String, archive: URL? = nil) throws {
         var size = 0, names = Set<String>()
+        var repeatedTest = false
         for row in listing.split(separator: "\n") {
             let fields = row.split(separator: " ", maxSplits: 8)
             guard fields.count == 9, let kind = fields[0].first, kind == "-" || kind == "d",
@@ -39,7 +40,19 @@ public enum PECLBuild {
             let path = String(fields[8])
             if path == "./", kind == "d" { continue }
             let name = path.hasPrefix("./") ? String(path.dropFirst(2)) : path
-            guard safePath(name), names.insert(name).inserted else { throw invalidArchive }
+            guard safePath(name) else { throw invalidArchive }
+            if !names.insert(name).inserted {
+                // The official OpenSwoole 26.11.1 tarball and its manifest
+                // contain the same 1,723-byte test twice. Pin the whole file
+                // so no other archive can opt into duplicate extraction.
+                guard !repeatedTest, kind == "-", bytes == 1723,
+                      name == "openswoole-26.11.1/tests/openswoole_http_server/max_request_execution_time.phpt",
+                      let archive, try archive.resourceValues(forKeys: [.fileSizeKey]).fileSize == 1474143,
+                      SHA256.hash(data: try Data(contentsOf: archive)).map({ String(format: "%02x", $0) }).joined()
+                        == "0b3b05abfa1b57cc45fc303ec88c9eb33f5a4a90a7f7f125f960e009880d5f60"
+                else { throw invalidArchive }
+                repeatedTest = true
+            }
         }
         guard !names.isEmpty else { throw invalidArchive }
     }
@@ -132,7 +145,8 @@ public enum PECLBuild {
 
     public static func build(archive: URL, package: String, version: String, prefix: URL, brew: Brew,
                              directory: URL, options: [String], log: URL,
-                             dependencyPrefixes: [URL] = [], extensionIncludes: [URL] = []) async throws -> [PECLModule] {
+                             dependencyPrefixes: [URL] = [], extensionIncludes: [URL] = [],
+                             loadedModules: Set<String> = []) async throws -> [PECLModule] {
         let fm = FileManager.default
         guard validName(package), validName(version) else { throw invalidArchive }
         let phpize = prefix.appendingPathComponent("bin/phpize")
@@ -196,7 +210,7 @@ public enum PECLBuild {
         let tar = URL(fileURLWithPath: "/usr/bin/tar")
         let listing = root.appendingPathComponent("files.txt")
         try await run(tar, ["--numeric-owner", "-tvzf", archive.path], in: root, output: listing)
-        try checkListing(String(contentsOf: listing, encoding: .utf8))
+        try checkListing(String(contentsOf: listing, encoding: .utf8), archive: archive)
         try await run(tar, ["--no-xattrs", "--no-acls", "--no-fflags", "--no-mac-metadata",
                             "--no-same-owner", "--no-same-permissions", "-xzf", archive.path], in: unpack)
         let entries = try fm.contentsOfDirectory(at: unpack, includingPropertiesForKeys: nil)
@@ -213,11 +227,14 @@ public enum PECLBuild {
            try fm.contentsOfDirectory(atPath: modules.path).contains(where: { $0.hasSuffix(".so") }) {
             throw invalidArchive
         }
-        if !extensionIncludes.isEmpty {
-            let include = try stageIncludes(extensionIncludes, at: config)
+        let include = try extensionIncludes.isEmpty ? nil : stageIncludes(extensionIncludes, at: config)
+        if let include {
             environment["CPPFLAGS"] = ("-I" + include.path + " " + (environment["CPPFLAGS"] ?? ""))
                 .trimmingCharacters(in: .whitespaces)
         }
+        try prepareBuild(package: package.lowercased(), version: version, prefix: prefix, config: config,
+                         include: include, loadedModules: loadedModules, arguments: args,
+                         dependencies: dependencyPrefixes, environment: &environment)
         try await run(phpize, [], in: config)
         try await run(config.appendingPathComponent("configure"), args, in: config)
         try await run(make, ["-j\(min(4, ProcessInfo.processInfo.activeProcessorCount))"], in: config)
@@ -245,6 +262,58 @@ public enum PECLBuild {
                   (info.fileSize ?? 0) > 0, try sandboxPath(file).hasPrefix(sandboxRoot + "/") else { throw invalidArchive }
             let name = products.count == 1 ? manifest.module ?? stem : stem
             return PECLModule(file: file, name: name, isZend: manifest.zend, headers: headers)
+        }
+    }
+
+    // Apply compatibility fixes only to the verified private build tree.
+    // Never alter the downloaded archive, installed PHP or Homebrew links.
+    static func prepareBuild(package: String, version: String, prefix: URL, config: URL, include: URL?,
+                             loadedModules: Set<String>, arguments: [String], dependencies: [URL],
+                             environment: inout [String: String]) throws {
+        let fm = FileManager.default
+        func replaceProbe(_ old: String, with new: String) throws {
+            let file = config.appendingPathComponent("config.m4")
+            let text = try String(contentsOf: file, encoding: .utf8)
+            if text.contains(old) {
+                try text.replacingOccurrences(of: old, with: new).write(to: file, atomically: true, encoding: .utf8)
+            }
+        }
+        switch package {
+        case "memcache" where version == "8.2":
+            // PHP 8.5 removed the old headers that forwarded to Zend.
+            let php = prefix.appendingPathComponent("include/php")
+            let compat = config.appendingPathComponent("dbbrew-compat")
+            for name in ["smart_string", "smart_string_public"] {
+                let old = "ext/standard/php_\(name).h", current = "Zend/zend_\(name).h"
+                guard !fm.fileExists(atPath: php.appendingPathComponent(old).path),
+                      fm.isReadableFile(atPath: php.appendingPathComponent(current).path) else { continue }
+                let file = compat.appendingPathComponent(old)
+                try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data("#include <\(current)>\n".utf8).write(to: file, options: .withoutOverwriting)
+            }
+            if fm.fileExists(atPath: compat.path) {
+                environment["CPPFLAGS"] = "-I" + compat.path + " " + (environment["CPPFLAGS"] ?? "")
+            }
+        case "pecl_http":
+            // configure runs php -m with an empty PHPRC. Use the inventory
+            // validated by the caller and the matching staged headers.
+            guard loadedModules.contains("raphf"), let dir = include?.appendingPathComponent("ext/raphf"),
+                  fm.isReadableFile(atPath: dir.appendingPathComponent("php_raphf.h").path) else { return }
+            environment["PECL_cv_HAVE_EXT_raphf"] = "yes"
+            environment["PECL_cv_EXT_raphf_INCDIR"] = dir.path
+        case "xmldiff" where version == "1.1.6":
+            environment["CXXFLAGS"] = "-std=c++11"
+            try replaceProbe("PHP_ADD_LIBRARY(stdc++,,XMLDIFF_SHARED_LIBADD)",
+                             with: "PHP_ADD_LIBRARY(c++,,XMLDIFF_SHARED_LIBADD)")
+        case "oauth" where version == "2.0.10":
+            // The upstream check only searches /usr/local and /usr, ignoring
+            // both SDKROOT and the unlinked keg on Apple Silicon.
+            guard arguments.contains("--with-curl") || arguments.contains("--with-curl=yes") else { return }
+            let curl = dependencies.first { fm.isReadableFile(atPath: $0.appendingPathComponent("include/curl/easy.h").path) }
+            environment["DBBREW_CURL_PREFIX"] = curl?.path ?? environment["SDKROOT"].map { $0 + "/usr" }
+            try replaceProbe("for i in /usr/local /usr; do",
+                             with: "for i in \"$DBBREW_CURL_PREFIX\" /usr/local /usr; do")
+        default: break
         }
     }
 
@@ -366,6 +435,10 @@ public enum PECLBuild {
         environment["PKG_CONFIG_PATH"] = (explicit + pkgFallbacks).joined(separator: ":")
         let toolsForBuild = try toolchain()
         environment["PATH"] = toolsForBuild.clang.deletingLastPathComponent().path + ":" + paths.joined(separator: ":")
+        // Autoconf otherwise selects /usr/bin/g++, whose xcrun shim attempts
+        // to cache files outside the sandbox for every C++ translation unit.
+        let clangXX = toolsForBuild.clang.deletingLastPathComponent().appendingPathComponent("clang++")
+        if FileManager.default.isExecutableFile(atPath: clangXX.path) { environment["CXX"] = "clang++" }
         environment["SDKROOT"] = toolsForBuild.sdk
         return (environment, toolsForBuild.make)
     }

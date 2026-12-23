@@ -64,6 +64,78 @@ final class PECLBuildTests: XCTestCase {
         XCTAssertThrowsError(try PECLBuild.checkListing(row.replacingOccurrences(of: "35952", with: "1073741825") + "file"))
     }
 
+    func testRepeatedTestPathCannotExemptAnUnverifiedArchive() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(count: 1474143).write(to: file)
+        let row = "-rw-r--r--  0 1000 1000 1723 Dec 7 2026 " +
+            "openswoole-26.11.1/tests/openswoole_http_server/max_request_execution_time.phpt\n"
+        XCTAssertThrowsError(try PECLBuild.checkListing(row + row, archive: file))
+    }
+
+    func testMemcacheUsesPrivateZendForwardingHeadersOnlyWhenNeeded() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let php = root.appendingPathComponent("include/php")
+        for name in ["Zend/zend_smart_string.h", "Zend/zend_smart_string_public.h", "ext/standard/php_smart_string.h"] {
+            let file = php.appendingPathComponent(name)
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: file)
+        }
+        var env = ["CPPFLAGS": "-Ikept"]
+        try PECLBuild.prepareBuild(package: "memcache", version: "8.2", prefix: root, config: root,
+                                   include: nil, loadedModules: [], arguments: [], dependencies: [], environment: &env)
+        let folder = root.appendingPathComponent("dbbrew-compat/ext/standard")
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: folder.path), ["php_smart_string_public.h"])
+        XCTAssertTrue(env["CPPFLAGS"]?.hasSuffix("-Ikept") == true)
+        XCTAssertFalse(fm.fileExists(atPath: php.appendingPathComponent("ext/standard/php_smart_string_public.h").path))
+    }
+
+    func testHTTPRequiresBothLoadedRaphfAndStagedHeaders() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let dir = root.appendingPathComponent("ext/raphf")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        func prepare(_ modules: Set<String>) throws -> [String: String] {
+            var env = [String: String]()
+            try PECLBuild.prepareBuild(package: "pecl_http", version: "4.3.1", prefix: root, config: root,
+                                       include: root, loadedModules: modules, arguments: [], dependencies: [], environment: &env)
+            return env
+        }
+        XCTAssertTrue(try prepare(["raphf"]).isEmpty)
+        try Data().write(to: dir.appendingPathComponent("php_raphf.h"))
+        XCTAssertTrue(try prepare([]).isEmpty)
+        let result = try prepare(["raphf"])
+        XCTAssertEqual(result["PECL_cv_HAVE_EXT_raphf"], "yes")
+        XCTAssertEqual(result["PECL_cv_EXT_raphf_INCDIR"], dir.path)
+    }
+
+    func testConfigureCompatibilityIsReleaseAndOptionSpecific() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("config.m4")
+        let original = "for i in /usr/local /usr; do\nPHP_ADD_LIBRARY(stdc++,,XMLDIFF_SHARED_LIBADD)"
+        try original.write(to: file, atomically: true, encoding: .utf8)
+        var env = ["SDKROOT": "/SDK"]
+        func prepare(_ name: String, _ version: String, _ args: [String] = []) throws {
+            try PECLBuild.prepareBuild(package: name, version: version, prefix: root, config: root,
+                                       include: nil, loadedModules: [], arguments: args, dependencies: [], environment: &env)
+        }
+        try prepare("oauth", "2.0.10", ["--without-curl"])
+        try prepare("oauth", "2.0.9", ["--with-curl"])
+        try prepare("xmldiff", "1.1.5")
+        XCTAssertEqual(try String(contentsOf: file), original)
+        try prepare("oauth", "2.0.10", ["--with-curl"])
+        XCTAssertEqual(env["DBBREW_CURL_PREFIX"], "/SDK/usr")
+        XCTAssertTrue(try String(contentsOf: file).contains("$DBBREW_CURL_PREFIX"))
+        try prepare("xmldiff", "1.1.6")
+        XCTAssertTrue(try String(contentsOf: file).contains("PHP_ADD_LIBRARY(c++,,XMLDIFF_SHARED_LIBADD)"))
+    }
+
     func testNestedFileChecksumPrecedesBuild() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("src"), withIntermediateDirectories: true)

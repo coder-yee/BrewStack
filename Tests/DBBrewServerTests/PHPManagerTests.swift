@@ -3,6 +3,31 @@ import BrewCore
 @testable import DBBrewServer
 
 final class PHPManagerTests: XCTestCase {
+    func testInstallSuccessRequiresAnExplicitSelectionBeforeReinstall() {
+        var state = PECLInstallSelection()
+        let latest = PECLRelease(package: "memcached", version: "3.4.0", stability: "stable")
+        let previous = PECLRelease(package: "memcached", version: "3.3.0", stability: "stable")
+        XCTAssertFalse(state.canInstall)
+        state.select(latest)
+        XCTAssertTrue(state.canInstall)
+        state.didInstall()
+        XCTAssertFalse(state.canInstall)
+        state.refresh()
+        XCTAssertFalse(state.canInstall)
+        let revision = state.revision
+        state.select(latest)
+        XCTAssertGreaterThan(state.revision, revision)
+        XCTAssertTrue(state.canInstall)
+        state.didInstall()
+        state.select(previous)
+        XCTAssertTrue(state.canInstall)
+        state.didInstall()
+        state.select(nil)
+        XCTAssertFalse(state.canInstall)
+        state.select(PECLRelease(package: "memcache", version: "8.2", stability: "stable"))
+        XCTAssertTrue(state.canInstall)
+    }
+
     func testAliasesPreferPatchAndKeepThirdPartyIdentity() {
         let old = URL(fileURLWithPath: "/test/Cellar/php@8.5/8.5.9_2")
         let new = URL(fileURLWithPath: "/test/Cellar/php/8.5.12")

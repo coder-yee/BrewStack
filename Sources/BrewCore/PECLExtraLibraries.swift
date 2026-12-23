@@ -11,9 +11,10 @@ enum PECLExtraLibraries {
         let alternatives: [String]
         let otherHeaders: [String]
         let tools: [String]
+        let allowSDK: Bool
 
         init(_ name: String, _ header: String, _ libraries: [String], _ option: String? = nil,
-             alternatives: [String] = [], otherHeaders: [String] = [], tools: [String] = []) {
+             alternatives: [String] = [], otherHeaders: [String] = [], tools: [String] = [], allowSDK: Bool = false) {
             self.name = name
             self.header = header
             self.libraries = libraries
@@ -21,6 +22,7 @@ enum PECLExtraLibraries {
             self.alternatives = alternatives
             self.otherHeaders = otherHeaders
             self.tools = tools
+            self.allowSDK = allowSDK
         }
     }
 
@@ -42,9 +44,13 @@ enum PECLExtraLibraries {
         case "pecl_http":
             // The optional /usr probes in package.xml are not requests to
             // install every client, compression and IDN implementation.
-            var result = [Requirement("zlib", "include/zlib.h", ["z"], "with-http-zlib-dir")]
+            var result = [Requirement]()
+            if flags["with-http-zlib-dir"] != "no" {
+                result.append(Requirement("zlib", "include/zlib.h", ["z"], "with-http-zlib-dir", allowSDK: true))
+            }
             let optional = [
-                Requirement("curl", "include/curl/curl.h", ["curl"], "with-http-libcurl-dir"),
+                Requirement("curl", "include/curl/curl.h", ["curl"], "with-http-libcurl-dir",
+                            allowSDK: FileManager.default.isExecutableFile(atPath: "/usr/bin/curl-config")),
                 Requirement("libevent", "include/event2/event.h", ["event"], "with-http-libevent-dir",
                             alternatives: ["dbbrew-libevent@2.1.13"]),
                 Requirement("libidn2", "include/idn2.h", ["idn2"], "with-http-libidn2-dir"),
@@ -56,7 +62,9 @@ enum PECLExtraLibraries {
             return result
         case "oauth":
             // This configure script supports --with-curl, not a prefix option.
-            return enabled("with-curl") ? [Requirement("curl", "include/curl/easy.h", ["curl"])] : []
+            guard enabled("with-curl") else { return [] }
+            return [Requirement("curl", "include/curl/easy.h", ["curl"],
+                                allowSDK: version == "2.0.10" && flags["with-curl"] == "yes")]
         case "imap":
             // PECL 1.x enables Kerberos by default. Check the external c-client
             // SDK first so no standalone Kerberos install is proposed without it.
@@ -72,10 +80,10 @@ enum PECLExtraLibraries {
             return [Requirement("libevent", "include/event.h", ["event"], "with-libevent")]
         case "tidy":
             return [Requirement("tidy-html5", "include/tidy/tidy.h", ["tidy"], "with-tidy",
-                                otherHeaders: ["include/tidy.h"])]
+                                otherHeaders: ["include/tidy.h"], allowSDK: true)]
         case "xmldiff":
             return [Requirement("libxml2", "include/libxml2/libxml/parser.h", ["xml2"], "with-libxml-dir",
-                                tools: ["bin/xml2-config"])]
+                                tools: ["bin/xml2-config"], allowSDK: FileManager.default.isExecutableFile(atPath: "/usr/bin/xml2-config"))]
         case "yac":
             return enabled("with-system-lz4") ? [Requirement("lz4", "include/lz4.h", ["lz4"])] : []
         default:

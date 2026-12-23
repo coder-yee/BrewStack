@@ -9,12 +9,24 @@ public struct PECLLibraries: Equatable, Sendable {
     public private(set) var options: [String] = []
     public private(set) var reused: [String] = []
 
-    public init(package: String, version: String, options flags: [String], brew: Brew, phpPrefix: URL? = nil) throws {
-        let sdk = package.lowercased() == "memcached" ? try PECLBuild.toolchain().sdk : nil
-        try self.init(package: package, version: version, options: flags, brew: brew, phpPrefix: phpPrefix, sdk: sdk)
+    // A bare --with-foo asks configure to auto-detect. Keep the actual
+    // resolved prefix in that case, and respect explicit choices otherwise.
+    public func buildOptions(_ flags: [String]) -> [String] {
+        // Keep the original order so a later --with can undo --without.
+        // PECLBuild.arguments removes earlier occurrences of the same option.
+        options + flags.map { flag in
+            let key = flag.hasSuffix("=yes") ? String(flag.dropLast(4)) : flag
+            return options.first { $0.hasPrefix(key + "=") } ?? flag
+        }
     }
 
-    init(package: String, version: String, options flags: [String], brew: Brew, phpPrefix: URL? = nil, sdk: String?) throws {
+    public init(package: String, version: String, options flags: [String], brew: Brew, phpPrefix: URL? = nil) throws {
+        try self.init(package: package, version: version, options: flags, brew: brew, phpPrefix: phpPrefix,
+                      sdk: try? PECLBuild.toolchain().sdk)
+    }
+
+    init(package: String, version: String, options flags: [String], brew: Brew, phpPrefix: URL? = nil,
+         sdk: @autoclosure () -> String?) throws {
         // Validate before requesting any installation, including build tools.
         let phpConfig = URL(fileURLWithPath: "/php-config")
         _ = try PECLBuild.arguments(defaults: [], options: flags, phpConfig: phpConfig)
@@ -31,6 +43,9 @@ public struct PECLLibraries: Equatable, Sendable {
             guard let value = values[name] else { return fallback }
             return !["no", "false", "0", "auto", "bundled"].contains(value.lowercased())
         }
+        // Resolve once and only for a compatible missing library. Preview supplies
+        // the SDK it already looked up, staging uses the active build toolchain.
+        lazy var sdkPath = sdk()
         var invalidPrefix: String?
         func need(_ formula: String, _ header: String, _ libs: [String], _ option: String? = nil,
                   alternatives: [String] = [], otherHeaders: [String] = [], tools: [String] = [],
@@ -57,7 +72,7 @@ public struct PECLLibraries: Equatable, Sendable {
             }
             // clang already uses SDKROOT. Keep SDK paths out of the Cellar search
             // paths, but tell configure where to find headers it checks directly.
-            if allowSDK, let sdk {
+            if allowSDK, let sdk = sdkPath {
                 let root = URL(fileURLWithPath: sdk).resolvingSymlinksInPath()
                 let files = ["usr/" + header] + libs.map { "usr/lib/lib\($0).tbd" }
                 let args = option.map { ["--" + $0 + "=" + sdk + "/usr"] } ?? []
@@ -94,13 +109,13 @@ public struct PECLLibraries: Equatable, Sendable {
             need(formula, "include/openssl/ssl.h", ["ssl", "crypto"], option,
                  alternatives: majors.isEmpty ? ["openssl@4"] : [])
         }
-        func zlib(_ option: String? = nil, allowSDK: Bool = false) {
-            need("zlib", "include/zlib.h", ["z"], option, allowSDK: allowSDK)
+        func zlib(_ option: String? = nil) {
+            need("zlib", "include/zlib.h", ["z"], option, allowSDK: true)
         }
         func zstd(_ option: String? = nil) { need("zstd", "include/zstd.h", ["zstd"], option) }
         func lz4(_ option: String? = nil) { need("lz4", "include/lz4.h", ["lz4"], option) }
-        func sasl(allowSDK: Bool = false) {
-            need("cyrus-sasl", "include/sasl/sasl.h", ["sasl2"], allowSDK: allowSDK)
+        func sasl() {
+            need("cyrus-sasl", "include/sasl/sasl.h", ["sasl2"], allowSDK: true)
         }
 
         let key = package.lowercased()
@@ -116,8 +131,8 @@ public struct PECLLibraries: Equatable, Sendable {
             zlib("with-zlib-dir")
         case "memcached":
             need("libmemcached", "include/libmemcached/memcached.h", ["memcached"], "with-libmemcached-dir")
-            zlib("with-zlib-dir", allowSDK: true)
-            if enabled("enable-memcached-sasl", true) { sasl(allowSDK: true) }
+            zlib("with-zlib-dir")
+            if enabled("enable-memcached-sasl", true) { sasl() }
             if enabled("with-zstd") { zstd() }
             if enabled("enable-memcached-protocol") {
                 need("libevent", "include/event2/event.h", ["event"], alternatives: ["dbbrew-libevent@2.1.13"])
@@ -130,32 +145,38 @@ public struct PECLLibraries: Equatable, Sendable {
             if enabled("enable-redis-lz4"), enabled("with-liblz4", true) { lz4("with-liblz4") }
         case "swoole", "openswoole":
             // Only Swoole 6 defaults to Brotli. OpenSwoole has different defaults.
-            let brotli = key == "swoole" && version.compare("6.0.0", options: .numeric) != .orderedAscending
-            if enabled("enable-brotli", brotli) {
+            let brotli = version.compare("6.0.0", options: .numeric) != .orderedAscending
+            if key == "swoole", enabled("enable-brotli", brotli) || enabled("with-brotli-dir") {
                 need("brotli", "include/brotli/encode.h", ["brotlienc", "brotlidec"], "with-brotli-dir")
             }
             if enabled("enable-openssl") || enabled("with-openssl-dir") { try openssl("with-openssl-dir") }
-            if enabled("enable-zstd") { zstd() }
+            if key == "swoole", enabled("enable-zstd") { zstd() }
             if enabled("enable-cares") { need("c-ares", "include/ares.h", ["cares"]) }
-            if enabled("enable-swoole-pgsql") || enabled("with-postgres") {
+            if enabled(key == "openswoole" ? "with-postgres" : "enable-swoole-pgsql") {
                 need("libpq", "include/libpq-fe.h", ["pq"], key == "openswoole" ? "with-postgres" : nil,
                      alternatives: ["libpq@17", "libpq@16"])
             }
-            if enabled("enable-swoole-sqlite") { need("sqlite", "include/sqlite3.h", ["sqlite3"]) }
-            if enabled("with-swoole-odbc") { need("unixodbc", "include/sql.h", ["odbc"]) }
-            if enabled("enable-hook-curl") || enabled("enable-swoole-curl") { need("curl", "include/curl/curl.h", ["curl"]) }
-            if enabled("with-swoole-ssh2") { need("libssh2", "include/libssh2.h", ["ssh2"]) }
+            if enabled(key == "openswoole" ? "enable-hook-curl" : "enable-swoole-curl") {
+                need("curl", "include/curl/curl.h", ["curl"], allowSDK: true)
+            }
+            if key == "swoole" {
+                if enabled("enable-swoole-sqlite") { need("sqlite", "include/sqlite3.h", ["sqlite3"], allowSDK: true) }
+                if enabled("with-swoole-odbc") { need("unixodbc", "include/sql.h", ["odbc"]) }
+                if enabled("with-swoole-ssh2") { need("libssh2", "include/libssh2.h", ["ssh2"], "with-swoole-ssh2") }
+            }
         case "mongodb":
             // The official releases bundle the C driver. Auto-detected codecs
             // are not permission to install extra packages.
             if enabled("with-mongodb-system-libs") {
                 need("mongo-c-driver", "include/mongoc-2.0/mongoc/mongoc.h", ["mongoc", "bson"],
                      otherHeaders: ["include/mongoc2/mongoc/mongoc.h", "include/libmongoc-1.0/mongoc/mongoc.h"])
+                // The following switches configure the bundled C driver only.
+                break
             }
             if enabled("with-mongodb-snappy") { need("snappy", "include/snappy-c.h", ["snappy"]) }
             if values["with-mongodb-zlib"] == "system" { zlib() }
             if enabled("with-mongodb-zstd") { zstd() }
-            if values["with-mongodb-sasl"] == "cyrus" { sasl() }
+            if let saslMode = values["with-mongodb-sasl"], ["yes", "cyrus"].contains(saslMode) { sasl() }
             if values["with-mongodb-ssl"] == "openssl" { try openssl() }
             if values["with-mongodb-utf8proc"] == "system" { need("utf8proc", "include/utf8proc.h", ["utf8proc"]) }
         case "yaml": need("libyaml", "include/yaml.h", ["yaml"], "with-yaml", alternatives: [Brew.yamlRecipeName])
@@ -198,7 +219,7 @@ public struct PECLLibraries: Equatable, Sendable {
             if key == "imap", enabled("with-imap-ssl", true) { try openssl() }
             for item in PECLExtraLibraries.requirements(package: key, version: version, flags: values) {
                 need(item.name, item.header, item.libraries, item.option, alternatives: item.alternatives,
-                     otherHeaders: item.otherHeaders, tools: item.tools)
+                     otherHeaders: item.otherHeaders, tools: item.tools, allowSDK: item.allowSDK)
             }
         }
         if let invalidPrefix {
