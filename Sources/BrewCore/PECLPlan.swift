@@ -11,6 +11,8 @@ public struct PECLPlan: Equatable, Sendable {
     public let reusedLibraries: [String]
     var recipes: [LocalRecipe] = []
 
+    public var buildsImageMagick: Bool { recipes.contains { $0.package == "imagemagick" } }
+
     public func shouldEnable(_ package: String) -> Bool {
         graph.enable.contains { $0.caseInsensitiveCompare(package) == .orderedSame }
     }

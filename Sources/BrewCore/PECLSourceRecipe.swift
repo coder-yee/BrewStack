@@ -5,9 +5,14 @@ extension Brew {
     static let yamlRecipeName = "dbbrew-libyaml@0.2.7"
 
     // A normal install remains preferable. This fallback is intentionally
-    // restricted to the tested libyaml release and its three build tools.
+    // restricted to pinned sources and never runs the upstream Ruby recipe.
     func peclSourceRecipe(_ name: String, upgrades: [String]) async throws -> LocalRecipe? {
-        guard name == "libyaml", !upgrades.isEmpty, Set(upgrades).isSubset(of: Self.yamlBuilders),
+        guard !upgrades.isEmpty else { return nil }
+        if name == "imagemagick" {
+            try ensureNewNames([name, Self.magickRecipeName])
+            return try magickSource()
+        }
+        guard name == "libyaml", Set(upgrades).isSubset(of: Self.yamlBuilders),
               let tools = yamlBuildTools else { return nil }
         try ensureNewNames([name, Self.yamlRecipeName])
         let info = try await readMetadata(["info", "--json=v2", "--formula", name], dependencyCheck: true)

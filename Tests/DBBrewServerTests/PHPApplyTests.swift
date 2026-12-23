@@ -88,10 +88,20 @@ final class PHPApplyTests: XCTestCase {
         let code = """
         <?php
         $modules = [];
-        foreach (['apcu', 'xdebug', 'redis', 'igbinary', 'yaml', 'memcached'] as $name) {
+        foreach (['apcu', 'xdebug', 'redis', 'igbinary', 'yaml', 'memcached', 'imagick', 'swoole', 'shmop', 'sysvsem', 'sysvmsg', 'sysvshm'] as $name) {
             $modules[$name] = extension_loaded($name) ? (string)phpversion($name) : '';
         }
         $modules['memcached-sasl'] = defined('Memcached::HAVE_SASL') && Memcached::HAVE_SASL ? 'yes' : 'no';
+        if (extension_loaded('imagick')) {
+            foreach (['png', 'jpeg', 'webp', 'gif'] as $format) {
+                $image = new Imagick();
+                $image->newImage(5, 4, 'red', $format);
+                $image->resizeImage(3, 2, Imagick::FILTER_LANCZOS, 1);
+                $decoded = new Imagick();
+                $decoded->readImageBlob($image->getImageBlob());
+                $modules['imagick-'.$format] = $decoded->getImageWidth().'x'.$decoded->getImageHeight();
+            }
+        }
         echo json_encode(['version'=>PHP_VERSION, 'ini'=>php_ini_loaded_file(),
                           'limit'=>ini_get('memory_limit'), 'modules'=>$modules]);
         """
@@ -229,6 +239,82 @@ final class PHPApplyTests: XCTestCase {
             XCTAssertEqual(cli.modules["memcached"], release.version)
             XCTAssertEqual(site.modules["memcached"], release.version)
             XCTAssertEqual(site.modules["memcached-sasl"], "yes")
+        }
+    }
+
+    @MainActor
+    func testLiveBundledIPCModulesInSecondPHP() async throws {
+        guard ProcessInfo.processInfo.environment["DBBREW_TEST_BUNDLED"] == "1" else {
+            throw XCTSkip("Set DBBREW_TEST_BUNDLED=1 to build the four bundled IPC extensions")
+        }
+        try await exercise { store, web, php, peer in
+            let other = try XCTUnwrap(peer)
+            let profile = store.profile(for: other)
+            let before = try page(web)
+            let primaryPID = try fpm(php)
+            let ipc = ["shmop", "sysvsem", "sysvshm", "sysvmsg"]
+            let loaded = try await profile.inventory()
+            guard ipc.allSatisfy({ loaded.modules[$0] == nil }) else { throw XCTSkip("IPC modules already present") }
+            try await store.installBundled(ipc, version: other.version, for: other)
+            let site = try page(web, site: 1)
+            let ini = try await profile.load()
+            let managed = PECLConfiguration(ini).entries
+            for name in ipc {
+                XCTAssertEqual(site.modules[name], other.version)
+                XCTAssertTrue(managed.contains { $0.id == name && $0.enabled })
+            }
+            do {
+                try await store.installBundled(["shmop"], version: other.version, for: other)
+                XCTFail("An already loaded module was accepted for rebuilding")
+            } catch is Problem {}
+            let after = try await profile.load()
+            XCTAssertEqual(ini, after)
+            try await store.setPECL("shmop", enabled: false, for: other)
+            XCTAssertEqual(try page(web, site: 1).modules["shmop"], "")
+            XCTAssertEqual(try fpm(php), primaryPID)
+            XCTAssertEqual(try page(web), before)
+            print("PASS bundled extension install and toggle", other.title)
+        }
+    }
+
+    @MainActor
+    func testLiveImagickWithPrivateLibrary() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["DBBREW_TEST_IMAGEMAGICK"] else {
+            throw XCTSkip("Provide a temporary ImageMagick prefix to test Imagick")
+        }
+        try await exercise(live: true) { store, web, php, _ in
+            let brew = try XCTUnwrap(store.brew)
+            let profile = store.profile(for: php)
+            let release = PECLRelease(package: "imagick", version: "3.8.1", stability: "stable")
+            let flags = ["--with-imagick=" + directory]
+            let plan = try await PECLPlan.resolve(release, options: flags, profile: profile, brew: brew)
+            guard plan.brewInstalls.isEmpty else { throw XCTSkip("Requires existing build tools and ImageMagick") }
+            try await store.installPECL(release, options: flags, for: php, approved: plan)
+            let cli = try await profile.inventory()
+            let site = try page(web)
+            XCTAssertEqual(cli.modules["imagick"], release.version)
+            XCTAssertEqual(site.modules["imagick"], release.version)
+            for format in ["png", "jpeg", "webp", "gif"] {
+                XCTAssertEqual(site.modules["imagick-" + format], "3x2", format)
+            }
+        }
+    }
+
+    @MainActor
+    func testLiveSwooleDefaultInstall() async throws {
+        guard ProcessInfo.processInfo.environment["DBBREW_TEST_SWOOLE_LIVE"] == "1" else {
+            throw XCTSkip("Set DBBREW_TEST_SWOOLE_LIVE=1 to test the default Swoole installation")
+        }
+        try await exercise(live: true) { store, web, php, _ in
+            let brew = try XCTUnwrap(store.brew)
+            let profile = store.profile(for: php)
+            let release = PECLRelease(package: "swoole", version: "6.3.2", stability: "stable")
+            let plan = try await PECLPlan.resolve(release, options: [], profile: profile, brew: brew)
+            guard plan.brewInstalls.isEmpty else { throw XCTSkip("Requires existing build tools") }
+            try await store.installPECL(release, options: [], for: php, approved: plan)
+            let cli = try await profile.inventory()
+            XCTAssertEqual(cli.modules["swoole"], release.version)
+            XCTAssertEqual(try page(web).modules["swoole"], release.version)
         }
     }
 

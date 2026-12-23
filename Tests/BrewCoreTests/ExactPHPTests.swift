@@ -112,6 +112,24 @@ final class ExactPHPTests: XCTestCase {
         XCTAssertFalse(report.needsInstall)
     }
 
+    func testBundledPHPExtensionsAndUnmodifiedOldRecipes() throws {
+        let brew = try buildTools()
+        for (version, format) in [("7.4.33", PHPSourceArchive.Format.gz), ("8.5.12", .xz), ("8.6.1", .bz2)] {
+            let recipe = try brew.phpReleaseRecipe(version, sha256: String(repeating: "a", count: 64), format: format)
+            for flag in ["--enable-shmop", "--enable-sysvsem", "--enable-sysvshm", "--enable-sysvmsg",
+                         "--enable-calendar", "--enable-ftp", "--enable-soap", "--with-bz2=#{sdk}/usr"] {
+                XCTAssertEqual(recipe.ruby.components(separatedBy: flag).count, 2, flag)
+            }
+            let previous = recipe.ruby.components(separatedBy: "\n").filter {
+                !$0.contains("--enable-shmop") && !$0.contains("--enable-calendar")
+            }.joined(separator: "\n")
+            XCTAssertTrue(recipe.matchesPreviousPHPRecipe(Data(previous.utf8)))
+            XCTAssertFalse(recipe.matchesPreviousPHPRecipe(Data((previous + "# edited").utf8)))
+            XCTAssertFalse(recipe.matchesPreviousPHPRecipe(Data(recipe.ruby.replacingOccurrences(
+                of: "--enable-shmop", with: "--disable-shmop").utf8)))
+        }
+    }
+
     @MainActor
     func testRetryUpdatesOnlyRecognizedUninstalledPHPTemplates() async throws {
         let brew = try buildTools()
@@ -123,7 +141,9 @@ final class ExactPHPTests: XCTestCase {
         try Data("DB Brew Server\n".utf8).write(to: tap.appendingPathComponent(".dbbrew-managed"))
         let file = folder.appendingPathComponent(recipe.name + ".rb")
         let log = brew.prefix.appendingPathComponent("test.log")
-        let old = recipe.ruby
+        let old = recipe.ruby.components(separatedBy: "\n").filter {
+            !$0.contains("--enable-shmop") && !$0.contains("--enable-calendar")
+        }.joined(separator: "\n")
             .replacingOccurrences(of: PHPRelease.sourceURLBlock(version: recipe.version)
                 .replacingOccurrences(of: "\n", with: "\n  "),
                 with: #"url "https://www.php.net/distributions/php-8.5.12.tar.xz""#)

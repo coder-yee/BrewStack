@@ -42,6 +42,11 @@ public enum RemoteVersions {
                                   curl: URL(fileURLWithPath: "/usr/bin/curl"))
     }
 
+    static func phpSource(_ archive: PHPSourceArchive, network: BrewNetwork) async throws -> Data {
+        try await download(URLRequest(url: URL(string: archive.urlString)!, timeoutInterval: 240),
+                           network: network, curl: URL(fileURLWithPath: "/usr/bin/curl"), limit: PHPBundledSource.limit)
+    }
+
     static func phpRelease(_ version: String, network: BrewNetwork) async throws -> Data {
         guard PHPRelease.valid(version),
               let url = URL(string: "https://www.php.net/releases/index.php?json&version=" + version)

@@ -120,9 +120,10 @@ public struct PECLLibraries: Equatable, Sendable {
 
         let key = package.lowercased()
         switch key {
+        case "ftp" where enabled("with-ftp-ssl"): try openssl()
         case "imagick":
             need("imagemagick", "include/ImageMagick-7/MagickWand/MagickWand.h", ["MagickWand", "MagickCore"], "with-imagick",
-                 alternatives: ["imagemagick-full", "imagemagick@6"], otherHeaders: ["include/ImageMagick-6/wand/MagickWand.h"],
+                 alternatives: ["imagemagick-full", "imagemagick@6", Brew.magickRecipeName], otherHeaders: ["include/ImageMagick-6/wand/MagickWand.h"],
                  tools: ["bin/MagickWand-config"])
         case "gmagick":
             need("graphicsmagick", "include/GraphicsMagick/wand/magick_wand.h", ["GraphicsMagickWand", "GraphicsMagick"],
@@ -144,10 +145,24 @@ public struct PECLLibraries: Equatable, Sendable {
             if enabled("enable-redis-zstd"), enabled("with-libzstd", true) { zstd("with-libzstd") }
             if enabled("enable-redis-lz4"), enabled("with-liblz4", true) { lz4("with-liblz4") }
         case "swoole", "openswoole":
-            // Only Swoole 6 defaults to Brotli. OpenSwoole has different defaults.
-            let brotli = version.compare("6.0.0", options: .numeric) != .orderedAscending
-            if key == "swoole", enabled("enable-brotli", brotli) || enabled("with-brotli-dir") {
-                need("brotli", "include/brotli/encode.h", ["brotlienc", "brotlidec"], "with-brotli-dir")
+            // PECL sets --enable-brotli=yes even though Swoole 5/6 can build
+            // without it. Use an existing keg, but install only on request.
+            if key == "swoole" {
+                let libs = ["brotlienc", "brotlidec"]
+                let header = "include/brotli/encode.h"
+                if enabled("enable-brotli") || enabled("with-brotli-dir") {
+                    need("brotli", header, libs, "with-brotli-dir")
+                } else if version.hasPrefix("5.") || version.hasPrefix("6."), values["enable-brotli"] == nil {
+                    if values["with-brotli-dir"] == nil,
+                       let keg = Self.find(brew, "brotli", header: header, libraries: libs, tools: []),
+                       Self.readable("include/brotli/decode.h", under: keg) {
+                        prefixes.append(keg)
+                        reused.append("brotli " + keg.lastPathComponent)
+                        self.options.append("--with-brotli-dir=" + keg.path)
+                    } else {
+                        self.options.append("--disable-brotli")
+                    }
+                }
             }
             if enabled("enable-openssl") || enabled("with-openssl-dir") { try openssl("with-openssl-dir") }
             if key == "swoole", enabled("enable-zstd") { zstd() }

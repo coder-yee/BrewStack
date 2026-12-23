@@ -89,6 +89,51 @@ final class PECLSourceRecipeTests: XCTestCase {
         }
     }
 
+    func testImageMagickFallbackOnlyWhenUpgradingAndReuseAfterInstallation() async throws {
+        let first = try await brew.peclSourceRecipe("imagemagick", upgrades: ["pkgconf"])
+        XCTAssertNil(first)
+        try files(in: "pkgconf/3.0.8", ["bin/pkg-config"])
+        let normal = try await brew.peclSourceRecipe("imagemagick", upgrades: [])
+        XCTAssertNil(normal)
+        let fallback = try await brew.peclSourceRecipe("imagemagick", upgrades: ["cmake", "zstd", "xz"])
+        let recipe = try XCTUnwrap(fallback)
+        XCTAssertEqual(recipe.package, "imagemagick")
+        XCTAssertTrue(recipe.ruby.contains("keg_only"))
+        XCTAssertFalse(recipe.ruby.contains("depends_on"))
+        XCTAssertEqual(recipe.ruby.components(separatedBy: "sha256 ").count, 6)
+        XCTAssertEqual(brew.sourceCommand(recipe).arguments.suffix(2), ["--skip-link", "dbbrew/local/" + recipe.name])
+        let rack = recipe.name + "/" + recipe.version
+        try files(in: rack, ["include/ImageMagick-7/MagickWand/MagickWand.h", "bin/MagickWand-config",
+                             "lib/libMagickWand-7.Q16HDRI.dylib", "lib/libMagickCore-7.Q16HDRI.dylib"])
+        func libraries() throws -> PECLLibraries {
+            try PECLLibraries(package: "imagick", version: "3.8.1", options: [], brew: brew)
+        }
+        XCTAssertTrue(try libraries().missing.contains("imagemagick"))
+        let keg = root.appendingPathComponent("Cellar/" + rack)
+        try Data(#"{"source":{"tap":"dbbrew/local"}}"#.utf8).write(to: keg.appendingPathComponent("INSTALL_RECEIPT.json"))
+        XCTAssertEqual(try libraries().options, ["--with-imagick=" + keg.path])
+        XCTAssertFalse(try libraries().missing.contains("imagemagick"))
+    }
+
+    func testImageMagickLivePreview() async throws {
+        guard ProcessInfo.processInfo.environment["DBBREW_TEST_MAGICK_PLAN"] == "1", let brew = Brew.detect() else {
+            throw XCTSkip("Optional read-only Homebrew ImageMagick preview")
+        }
+        let preview = try await brew.peclInstallPreview(["imagemagick"])
+        XCTAssertFalse(preview.names.isEmpty)
+        print("ImageMagick preview", preview.names)
+        if let recipe = preview.recipes.first {
+            let file = root.appendingPathComponent(recipe.name + ".rb")
+            try Data(recipe.ruby.utf8).write(to: file)
+            let check = Process()
+            check.executableURL = URL(fileURLWithPath: "/usr/bin/ruby")
+            check.arguments = ["-c", file.path]
+            try check.run()
+            check.waitUntilExit()
+            XCTAssertEqual(check.terminationStatus, 0)
+        }
+    }
+
     func testReusesOnlyACompleteManagedYAMLKeg() throws {
         let name = "dbbrew-libyaml@0.2.7/0.2.7"
         try files(in: name, ["include/yaml.h", "lib/libyaml-0.2.dylib"])

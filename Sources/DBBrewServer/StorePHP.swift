@@ -66,13 +66,33 @@ extension Store {
                 try await runner.execute(command, log: profile.log, brew: brew,
                                          label: "brew " + command.arguments.joined(separator: " "))
             }
-            try await stage(plan, profile: profile, brew: brew, original: original)
+            try await stage(.pecl(plan), profile: profile, brew: brew, original: original)
         }
+    }
+
+    func installBundled(_ names: [String], version: String, for php: PHPVersion) async throws {
+        try await changePHP(php, title: tr("正在核对 PHP 版本…", "Checking PHP version…")) { profile, brew in
+            let original = try await profile.load()
+            let inventory = try await profile.inventory()
+            let missing = PHPBundledSource.missing(version: inventory.version, loaded: inventory.modules,
+                                                    managed: PECLConfiguration(original).entries)
+            guard inventory.version == version, !names.isEmpty, names == missing.filter({ names.contains($0) }) else {
+                throw Problem(tr("PHP 或扩展列表已变化，请刷新后重试。", "PHP or its modules changed. Refresh and retry."))
+            }
+            busy = tr("正在获取并校验 PHP \(version) 源码…", "Verifying PHP \(version) source…")
+            let source = try await PHPBundledSource.load(version: version, network: brew.network)
+            try await stage(.bundled(names, source), profile: profile, brew: brew, original: original)
+        }
+    }
+
+    private enum ExtensionInstall {
+        case pecl(PECLPlan)
+        case bundled([String], PHPBundledSource)
     }
 
     /// Build and test in dependency order. FPM keeps the previous configuration
     /// until all prerequisites and the requested module have passed validation.
-    private func stage(_ plan: PECLPlan, profile: PHPProfile, brew: Brew, original: String) async throws {
+    private func stage(_ install: ExtensionInstall, profile: PHPProfile, brew: Brew, original: String) async throws {
         let fm = FileManager.default
         let scratch = fm.temporaryDirectory.appendingPathComponent("dbbrew-pecl-\(UUID())")
         try fm.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -86,41 +106,59 @@ extension Store {
         }
         var text = original
         var inventory = try await profile.inventory()
-        for step in plan.graph.steps {
+        let steps: [(release: PECLRelease, requirements: [PECLRequirement])]
+        switch install {
+        case .pecl(let plan):
+            steps = plan.graph.steps.map { ($0.release, $0.requirements) }
+        case .bundled(let names, let source):
+            guard source.version == inventory.version else {
+                throw Problem(tr("PHP 版本已变化，请刷新后重试。", "PHP version changed. Refresh and retry."))
+            }
+            steps = names.map { (PECLRelease(package: $0, version: source.version, stability: "stable"), []) }
+        }
+        for step in steps {
             try Task.checkCancellation()
             let release = step.release
             let configuration = PECLConfiguration(text)
             try Self.verify(step.requirements, in: inventory, configuration: configuration)
-            if plan.shouldEnable(release.package) {
+            if case .pecl(let plan) = install, plan.shouldEnable(release.package) {
                 text = try configuration.setting(release.package, enabled: true)
                 text = PECLConfiguration(text).ordering(step.requirements, before: release.package)
                 inventory = try await profile.validate(text)
                 continue
             }
-            let flags = release == plan.release ? plan.options : []
-            let native = try PECLLibraries(package: release.package, version: release.version, options: flags, brew: brew, phpPrefix: profile.prefix)
-            guard native.missing.isEmpty else {
-                let names = native.missing.joined(separator: ", ")
-                throw Problem(tr("依赖复查未通过，仍缺少 \(names)。", "Still missing required libraries: \(names)."))
-            }
-
             let label = "\(release.package) \(release.version)"
             let build = scratch.appendingPathComponent(UUID().uuidString)
             try fm.createDirectory(at: build, withIntermediateDirectories: false)
-            let archive = build.appendingPathComponent("package.tgz")
-            busy = tr("正在下载 \(label)…", "Downloading \(label)…")
-            try await PECLCatalog(network: brew.network).download(release, phpVersion: inventory.version, to: archive)
-            let headers = configuration.entries.filter { $0.enabled && $0.id != release.package.lowercased() }.compactMap { entry -> URL? in
-                guard let folder = entry.files.first?.deletingLastPathComponent(),
-                      folder.resolvingSymlinksInPath().deletingLastPathComponent().path == profile.extensions.resolvingSymlinksInPath().path
-                else { return nil }
-                let include = folder.appendingPathComponent("include")
-                return fm.fileExists(atPath: include.path) ? include : nil
+            defer { try? fm.removeItem(at: build) }
+            let modules: [PECLModule]
+            switch install {
+            case .bundled(_, let source):
+                busy = tr("正在编译 \(label)…", "Building \(label)…")
+                modules = try await source.build(release.package, prefix: profile.prefix, brew: brew,
+                                                 directory: build, log: profile.log)
+            case .pecl(let plan):
+                let flags = release == plan.release ? plan.options : []
+                let native = try PECLLibraries(package: release.package, version: release.version, options: flags, brew: brew, phpPrefix: profile.prefix)
+                guard native.missing.isEmpty else {
+                    let names = native.missing.joined(separator: ", ")
+                    throw Problem(tr("依赖复查未通过，仍缺少 \(names)。", "Still missing required libraries: \(names)."))
+                }
+                let archive = build.appendingPathComponent("package.tgz")
+                busy = tr("正在下载 \(label)…", "Downloading \(label)…")
+                try await PECLCatalog(network: brew.network).download(release, phpVersion: inventory.version, to: archive)
+                let headers = configuration.entries.filter { $0.enabled && $0.id != release.package.lowercased() }.compactMap { entry -> URL? in
+                    guard let folder = entry.files.first?.deletingLastPathComponent(),
+                          folder.resolvingSymlinksInPath().deletingLastPathComponent().path == profile.extensions.resolvingSymlinksInPath().path
+                    else { return nil }
+                    let include = folder.appendingPathComponent("include")
+                    return fm.fileExists(atPath: include.path) ? include : nil
+                }
+                busy = tr("正在编译 \(label)…", "Building \(label)…")
+                modules = try await PECLBuild.build(archive: archive, package: release.package, version: release.version,
+                    prefix: profile.prefix, brew: brew, directory: build, options: native.buildOptions(flags), log: profile.log,
+                    dependencyPrefixes: native.prefixes, extensionIncludes: headers, loadedModules: Set(inventory.modules.keys))
             }
-            busy = tr("正在编译 \(label)…", "Building \(label)…")
-            let modules = try await PECLBuild.build(archive: archive, package: release.package, version: release.version,
-                prefix: profile.prefix, brew: brew, directory: build, options: native.buildOptions(flags), log: profile.log,
-                dependencyPrefixes: native.prefixes, extensionIncludes: headers, loadedModules: Set(inventory.modules.keys))
             try Task.checkCancellation()
             busy = tr("正在验证 \(label)…", "Verifying \(label)…")
             let destination = profile.extensions.appendingPathComponent(UUID().uuidString)
@@ -132,7 +170,10 @@ extension Store {
             let tested = try await profile.validate(text)
             let names = Set((Array(tested.modules.keys) + tested.zend).map(PECLDependencyGraph.moduleKey))
             let added = names.subtracting((Array(inventory.modules.keys) + inventory.zend).map(PECLDependencyGraph.moduleKey))
-            guard !added.isEmpty || modules.allSatisfy({ names.contains(PECLDependencyGraph.moduleKey($0.name)) }) else {
+            let detected = modules.allSatisfy { names.contains(PECLDependencyGraph.moduleKey($0.name)) }
+            let allowAlias: Bool
+            if case .pecl = install { allowAlias = !added.isEmpty } else { allowAlias = false }
+            guard detected || allowAlias else {
                 throw Problem(tr("未检测到 \(label)，已保留原配置。", "\(label) did not load. Previous settings retained."))
             }
             inventory = tested

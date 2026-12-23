@@ -54,7 +54,7 @@ final class PECLLibrariesTests: XCTestCase {
         for name in ["grpc", "mongodb", "zstd", "redis", "brotli", "openswoole", "unknown-package"] {
             XCTAssertEqual(try check(name).missing, [], name)
         }
-        XCTAssertEqual(try check("swoole").missing, ["brotli"])
+        XCTAssertEqual(try check("swoole").missing, [])
         XCTAssertEqual(try check("swoole", ["--disable-brotli"]).missing, [])
         XCTAssertEqual(try check("redis", ["--with-liblz4"]).missing, [])
         XCTAssertEqual(try check("redis", ["--enable-redis-lz4", "--enable-redis-zstd"]).missing, ["zstd", "lz4"])
@@ -161,6 +161,32 @@ final class PECLLibrariesTests: XCTestCase {
         let flags = ["--with-zlib-dir=" + keg.path]
         let custom = try PECLLibraries(package: "memcache", version: "8.2", options: flags, brew: brew, sdk: sdk.path)
         XCTAssertEqual(custom.buildOptions(flags), flags)
+    }
+
+    func testSwooleOptionalBrotliAndPECLDefaults() throws {
+        try tools()
+        let config = root.appendingPathComponent("php-config")
+        func arguments(_ flags: [String]) throws -> [String] {
+            let plan = try check("swoole", flags)
+            return try PECLBuild.arguments(defaults: ["--enable-brotli=yes", "--with-brotli-dir=no"],
+                                           options: plan.buildOptions(flags), phpConfig: config)
+        }
+        let defaults = try arguments([])
+        XCTAssertTrue(defaults.contains("--disable-brotli"))
+        XCTAssertFalse(defaults.contains("--enable-brotli=yes"))
+        XCTAssertEqual(try check("swoole", ["--enable-brotli"]).missing, ["brotli"])
+        XCTAssertEqual(try check("swoole", ["--with-brotli-dir"]).missing, ["brotli"])
+        XCTAssertEqual(try check("swoole", ["--enable-brotli", "--disable-brotli"]).missing, [])
+        XCTAssertEqual(try check("openswoole").options, [])
+        XCTAssertEqual(try PECLLibraries(package: "swoole", version: "4.8.13", options: [], brew: brew).options, [])
+        XCTAssertEqual(try PECLLibraries(package: "swoole", version: "5.1.8", options: [], brew: brew).options, ["--disable-brotli"])
+        let keg = try install("brotli", ["include/brotli/encode.h", "include/brotli/decode.h",
+                                         "lib/libbrotlienc.dylib", "lib/libbrotlidec.dylib"])
+        let detected = try arguments([])
+        XCTAssertTrue(detected.contains("--with-brotli-dir=" + keg.path))
+        XCTAssertFalse(detected.contains("--disable-brotli"))
+        XCTAssertFalse(try arguments(["--disable-brotli"]).contains("--with-brotli-dir=" + keg.path))
+        XCTAssertTrue(try arguments(["--with-brotli-dir=" + keg.path]).contains("--with-brotli-dir=" + keg.path))
     }
 
     func testSwooleOptionsAndOAuthUseOnlyCompatibleSDKProbes() throws {

@@ -53,6 +53,11 @@ struct PHPExtensions: View {
     @State private var reading = false
     @State private var checking = false
     @State private var confirmed = false
+    @State private var bundledSelection: [String] = []
+    @State private var confirmBundled = false
+    private var missingBundled: [String] {
+        PHPBundledSource.missing(version: runtimeVersion ?? "", loaded: loaded, managed: managed)
+    }
     @State private var showLog = false
     @State private var options = ""
     @State private var advanced = false
@@ -132,6 +137,14 @@ struct PHPExtensions: View {
             Button(tr("确认安装", "Install")) { install() }
         } message: {
             Text(confirmation)
+        }
+        .alert(tr("补装 PHP 扩展？", "Build bundled PHP extensions?"), isPresented: $confirmBundled) {
+            Button(tr("取消", "Cancel"), role: .cancel) {}
+            Button(tr("确认补装", "Build")) { installBundled() }
+        } message: {
+            Text(bundledSelection.joined(separator: ", ") + "\n\n" +
+                 tr("优先使用已校验的本机源码，缺少时从 php.net 下载。验证通过后更新 \(php.title) 的配置，并重启正在使用的该版本。",
+                    "Use verified cached PHP source or download it from php.net. After validation, update \(php.title) and restart it if running."))
         }
     }
 
@@ -282,7 +295,21 @@ struct PHPExtensions: View {
             MiniButton(icon: "doc.plaintext", hint: tr("安装日志", "Install Log")) { showLog = true }
             Button(tr("完成", "Done")) { dismiss() }.buttonStyle(ControlButton())
                 .keyboardShortcut(.cancelAction).disabled(pending)
-            if !local {
+            if local && !missingBundled.isEmpty {
+                Menu(tr("补装扩展", "Build bundled")) {
+                    Button(tr("全部缺失项", "All missing")) {
+                        bundledSelection = missingBundled
+                        confirmBundled = true
+                    }
+                    Divider()
+                    ForEach(missingBundled, id: \.self) { name in
+                        Button(name) {
+                            bundledSelection = [name]
+                            confirmBundled = true
+                        }
+                    }
+                }.fixedSize().disabled(pending)
+            } else if !local {
                 Button(tr("安装", "Install")) { confirmed = true }
                     .buttonStyle(ControlButton(primary: !installSelection.completed))
                     .disabled(!canInstall)
@@ -350,6 +377,10 @@ struct PHPExtensions: View {
         if !plan.brewInstalls.isEmpty {
             lines.append("Homebrew · " + plan.brewInstalls.joined(separator: ", "))
         }
+        if plan.buildsImageMagick {
+            lines.append(tr("将单独编译 ImageMagick，支持 JPEG、PNG、WebP 和 GIF，保留现有库。需要 HEIC 或 TIFF 时请指定完整版本。",
+                            "Build isolated ImageMagick for JPEG, PNG, WebP and GIF. Use a full installation for HEIC or TIFF."))
+        }
         return lines
     }
 
@@ -399,6 +430,23 @@ struct PHPExtensions: View {
                 installSelection.didInstall()
                 try await refreshInstalled()
                 notice = tr("\(choice.id) 已启用", "\(choice.id) enabled")
+            } catch { failure = error.localizedDescription }
+        }
+    }
+
+    private func installBundled() {
+        guard let version = runtimeVersion, !pending else { return }
+        let names = bundledSelection
+        installing = true
+        notice = nil
+        failure = nil
+        Task {
+            defer { installing = false }
+            do {
+                try await store.installBundled(names, version: version, for: php)
+                try await refreshInstalled()
+                installSelection.refresh()
+                notice = tr("已补装并启用 \(names.count) 项扩展", "Built and enabled \(names.count) extensions")
             } catch { failure = error.localizedDescription }
         }
     }

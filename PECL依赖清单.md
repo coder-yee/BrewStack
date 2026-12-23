@@ -1,6 +1,6 @@
 # PECL 扩展依赖清单
 
-适用于 DB Brew Server 的 macOS 版本，清单核对日期为 2026 年 12 月 19 日。2026 年 12 月 23 日更新了系统库复用和编译兼容说明。
+适用于 DB Brew Server 的 macOS 版本，清单核对日期为 2026 年 12 月 19 日。2026 年 12 月 23 日更新了 Swoole 和 Imagick 的依赖与编译兼容说明。
 
 在「PHP 管理器」找到站点使用的 PHP，点击「管理扩展」→「在线安装」，选扩展和版本。**以所选发行版、编译选项和安装计划为准**。同一扩展的不同版本可能改变默认选项、所需库及 PHP 版本范围。
 
@@ -36,7 +36,7 @@
 
 | 扩展 | 必需库或默认配置 | 选配条件与注意事项 |
 | --- | --- | --- |
-| [imagick](https://pecl.php.net/package/imagick) | [imagemagick](https://formulae.brew.sh/formula/imagemagick)，需 MagickWand、MagickCore 及相应开发文件 | `--with-imagick` 指定安装前缀。见[上游检查](https://github.com/Imagick/imagick/blob/master/imagemagick.m4)。 |
+| [imagick](https://pecl.php.net/package/imagick) | [imagemagick](https://formulae.brew.sh/formula/imagemagick)，需 MagickWand、MagickCore 及相应开发文件 | `--with-imagick=/安装前缀` 可指定完整版本。常规安装需要升级已有库时，可用现成的 pkgconf 和固定校验值的独立配方 `dbbrew-imagemagick@7.1.2.38`，内含 JPEG、PNG、WebP、GIF 和 FreeType 支持，不含 HEIC、TIFF。见[上游检查](https://github.com/Imagick/imagick/blob/master/imagemagick.m4)。 |
 | [gmagick](https://pecl.php.net/package/gmagick) | [graphicsmagick](https://formulae.brew.sh/formula/graphicsmagick) | 2.0.5RC1 起上游要求 GraphicsMagick 1.3.20 以上。不能用 ImageMagick 的头文件替代。 |
 | [vips](https://pecl.php.net/package/vips) | [vips](https://formulae.brew.sh/formula/vips) | 通过 `pkg-config` 查找 libvips，见[编译检查](https://github.com/libvips/php-vips-ext/blob/master/config.m4)。 |
 | [yaml](https://www.php.net/manual/en/yaml.requirements.php) | [libyaml](https://formulae.brew.sh/formula/libyaml) | 需要 C 库的 `yaml.h`。 |
@@ -54,7 +54,7 @@
 | [amqp](https://github.com/php-amqp/php-amqp/blob/latest/config.m4) | [rabbitmq-c](https://formulae.brew.sh/formula/rabbitmq-c) 提供 librabbitmq | 2.3.0 要求 librabbitmq 0.8.0 以上，路径选项为 `--with-librabbitmq-dir`。 |
 | [event 4.0.2](https://pecl.php.net/package/event/4.0.2) | [libevent](https://formulae.brew.sh/formula/libevent)，默认启用额外协议、OpenSSL 和 PHP `sockets` | 启用 TLS 时，libevent 与 PHP 使用的 OpenSSL 版本需匹配。可按需选 `--without-event-openssl` 或 `--disable-event-sockets`。见[依赖说明](https://www.php.net/manual/en/event.requirements.php)。 |
 | [zmq](https://www.php.net/manual/en/zmq.requirements.php) | [zeromq](https://formulae.brew.sh/formula/zeromq) 提供 libzmq | CZMQ 属于可选功能，老发行版可能只兼容 CZMQ 2.x。 |
-| [swoole 6.3.1](https://pecl.php.net/package/swoole/6.3.1) | 该版 PECL 清单默认开启 Brotli，需编码与解码库，可选 `--disable-brotli` | 按功能可能需要 OpenSSL、curl、c-ares、zstd、libpq、SQLite、unixODBC 或 libssh2。curl 和 SQLite 可复用 macOS SDK，仍需通过上游的 `pkg-config` 版本检查。启用套接字、MySQL、PDO 驱动时核对 PHP `sockets`、`mysqlnd`、`PDO`。见[构建选项](https://github.com/swoole/swoole-src/blob/master/config.m4)。 |
+| [swoole 6.3.2](https://pecl.php.net/package/swoole/6.3.2) | Swoole 5 和 6 优先复用已有 Brotli 编解码库，缺少时自动传入 `--disable-brotli`。显式 `--enable-brotli` 时仍检查并按需补齐依赖 | 按功能可能需要 OpenSSL、curl、c-ares、zstd、libpq、SQLite、unixODBC 或 libssh2。curl 和 SQLite 可复用 macOS SDK，仍需通过上游的 `pkg-config` 版本检查。启用套接字、MySQL、PDO 驱动时核对 PHP `sockets`、`mysqlnd`、`PDO`。见[构建选项](https://github.com/swoole/swoole-src/blob/master/config.m4)。 |
 | [openswoole 26.11.1](https://pecl.php.net/package/openswoole/26.11.1) | 默认未启用 OpenSSL、HTTP/2、MySQL、sockets、curl Hook 和 PostgreSQL | 按功能核对 OpenSSL、curl、c-ares、libpq 和 PHP 对应模块。`--enable-hook-curl` 可以复用 macOS SDK 的 curl。该版本带有 nghttp2 HPACK 代码。见[构建选项](https://github.com/openswoole/ext-openswoole/blob/master/config.m4)。 |
 | [mongodb](https://www.php.net/manual/en/mongodb.installation.manual.php) | 默认内含 libbson、libmongoc、libmongocrypt。PHP 需 `date`、`hash`、`json`、`SPL` 等模块 | `--with-mongodb-system-libs` 切换到外部 [mongo-c-driver](https://formulae.brew.sh/formula/mongo-c-driver)。客户端加密还可能需要匹配的 libmongocrypt。使用内置驱动时检测 Snappy、Zstd、zlib、SASL 和 TLS。显式选择系统 zlib 或 Cyrus SASL 时可复用 macOS SDK。选择外部驱动时不重复申请内置驱动的依赖。 |
 | [grpc](https://pecl.php.net/package/grpc) | PECL 发行版包含 gRPC 核心源码，需要支持相应 C++ 标准的编译器 | 大型编译需预留时间和磁盘空间。应用层的 Composer 包、消息类及可选 protobuf 模块独立处理。见[构建脚本](https://github.com/grpc/grpc/blob/master/config.m4)及 [PHP 快速入门](https://grpc.io/docs/languages/php/quickstart/)。 |

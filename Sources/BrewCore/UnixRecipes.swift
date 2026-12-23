@@ -174,6 +174,8 @@ extension Brew {
                    "--enable-fpm", "--enable-cli", "--disable-cgi", "--disable-phpdbg", "--without-pear",
                    "--with-openssl", "--with-curl", "--with-zlib", "--with-iconv=#{sdk}/usr", "--enable-sockets",
                    "--enable-mbstring", "\#(hasOniguruma ? "--enable-mbregex" : "--disable-mbregex")",
+                   "--enable-shmop", "--enable-sysvsem", "--enable-sysvshm", "--enable-sysvmsg",
+                   "--enable-calendar", "--enable-ftp", "--enable-soap", "--with-bz2=#{sdk}/usr",
                    "--enable-bcmath", "--enable-exif", "--enable-pcntl", "--with-mysqli=mysqlnd",
                    "--with-pdo-mysql=mysqlnd", "--with-sqlite3", "--with-pdo-sqlite"
             system "make"
@@ -236,7 +238,7 @@ extension Brew {
         return LocalRecipe(package: package, name: "dbbrew-\(package)@\(version)", version: version, ruby: ruby)
     }
 
-    private static func buildPath(_ url: URL) throws -> String {
+    static func buildPath(_ url: URL) throws -> String {
         guard url.isFileURL, url.path.wholeMatch(of: #/(?:/[A-Za-z0-9@_+.-]+)+/#) != nil,
               !url.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
             throw Problem(tr("无法安全地使用本机编译依赖路径。", "Cannot safely use the local build dependency path."))

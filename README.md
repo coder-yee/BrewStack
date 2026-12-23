@@ -93,6 +93,9 @@ Memcached 停服会清空内存缓存。监护程序不能替代数据库备份�
 - **扩展** 打开[在线安装](Preview/PHP-Extensions-Dark.png)，搜索包名并选择发行版。目录来自 [PECL](https://pecl.php.net/packages.php)，按包作者声明的 PHP 版本范围筛选。若需额外功能，可展开「编译选项」，用空格分隔多个参数，如 `--enable-redis-igbinary --enable-redis-zstd`。
 - **安装依赖** 查看前置 PHP 扩展和 Homebrew 库的复用、启用、安装计划。点击「确认安装」才下载源码和补齐缺项。安装前会再次核对计划。若必须替换本机已有的版本或链接，且没有验证过的兼容配方，应用会停止。详见 [PECL 依赖清单](PECL依赖清单.md)。
 - **重新安装** 安装成功后，「安装」按钮立即置灰。切换扩展或版本，或重新点击当前扩展或版本，依赖检查通过后即可再次安装。
+- **Swoole** 在 PHP 8.5.12 上可直接选择 6.3.2 安装。Swoole 5 和 6 优先复用已安装的 Brotli，缺少时默认关闭该可选功能。必须使用 Brotli 时请填写 `--enable-brotli` 并检查依赖计划。
+- **Imagick** 优先复用本机 ImageMagick。若常规安装要求升级已有依赖且已安装 pkgconf，应用会提议单独编译 ImageMagick 7，支持 JPEG、PNG、WebP 和 GIF。需要 HEIC 或 TIFF 时，请用 `--with-imagick=/安装前缀` 指定支持相应格式的完整版本。
+- **PHP 自带扩展** 通过本应用源码配方新编译的 PHP 默认启用 `shmop`、`sysvsem`、`sysvshm`、`sysvmsg`、`calendar`、`ftp`、`soap` 和 `bz2`。已有 PHP 7.4.33 和 PHP 8 正式版可在「管理扩展 → 已安装 → 补装扩展」中选单项或全部缺失项。只在确认后读取 Homebrew 缓存或从 php.net 下载对应版本源码，校验 SHA-256 后编译为共享模块。已加载或已手动停用的受管模块会跳过。需要 Xcode 命令行工具、autoconf 和 pkgconf，FTP 还需匹配的 OpenSSL。
 - **memcached 扩展** 默认保留 SASL 认证。若已安装编译工具，且 macOS SDK 能提供 zlib 和 SASL，通常只需补装 `libmemcached`。无需手动填写编译选项。
 - **已安装** 可启用、停用由本应用安装的扩展。PHP 内置模块和从其他配置加载的模块只显示状态。升级受管理的扩展时，在「在线安装」选择新版本，验证通过后替换原有加载指令。
 - **php.ini** 打开[配置编辑器](Preview/PHP-Ini-Dark.png)，通过 ⌘F 查找，点击「保存」或按 ⌘S 应用修改。文件夹图标在 Finder 中定位这份文件。请从编辑器保存，以便触发检查和自动重启。
@@ -174,4 +177,4 @@ Scripts/package.sh
 
 调试版另提供 `--test-install`。它会实际安装参数指定的软件，走与界面相同的预检流程，已安装的兼容版本会直接复用。发行版不包含验收命令。
 
-PECL 联网验证默认关闭。`DBBREW_PECL_LIVE=1 swift test` 会在临时目录下载并编译 APCu 和 Xdebug。另设 `DBBREW_PECL_DEPS=1` 可验证 Redis、igbinary、现有 zstd 和 YAML 依赖计划。若设置 `DBBREW_TEST_LIBYAML` 为临时 libyaml 前缀，还会实际构建 YAML 扩展。设置 `DBBREW_TEST_LIBMEMCACHED` 为临时 libmemcached 前缀，可验证 memcached 3.4.0 在 CLI 与 PHP-FPM 中的加载以及站点的 SASL 支持。联网测试会执行上游的第三方代码，需要本机安装 PHP 8.5.12、Nginx 和相应编译工具。缺库时不会替用户升级或安装系统软件。
+PECL 联网验证默认关闭。`DBBREW_PECL_LIVE=1 swift test` 会在临时目录下载并编译 APCu 和 Xdebug。另设 `DBBREW_PECL_DEPS=1` 可验证 Redis、igbinary、现有 zstd 和 YAML 依赖计划。若设置 `DBBREW_TEST_LIBYAML` 为临时 libyaml 前缀，还会实际构建 YAML 扩展。设置 `DBBREW_TEST_LIBMEMCACHED` 为临时 libmemcached 前缀，可验证 memcached 3.4.0 在 CLI 与 PHP-FPM 中的加载以及站点的 SASL 支持。设置 `DBBREW_TEST_SWOOLE_LIVE=1` 或将 `DBBREW_TEST_IMAGEMAGICK` 设为临时 ImageMagick 前缀，可分别验证 Swoole 默认安装和 Imagick 图片读写。单独设置 `DBBREW_TEST_BUNDLED=1` 可在双版本临时站点测试 IPC 模块补装与停用。联网测试会执行上游的第三方代码，需要本机安装 PHP 8.5.12、Nginx 和相应编译工具。缺库时不会替用户升级或安装系统软件。

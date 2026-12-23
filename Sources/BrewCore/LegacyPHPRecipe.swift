@@ -11,12 +11,19 @@ extension LocalRecipe {
         }
         let main = indented(PHPRelease.sourceURLBlock(version: version), spaces: 2)
         let dependency = indented(PHPRelease.onigURLBlock, spaces: 4)
-        guard ruby.contains(main) else { return false }
-        let previous = ruby
+        // Reconstruct the exact pre-0.1.26 template, including non-xz URLs.
+        let old = ruby.replacingOccurrences(of: """
+                   "--enable-shmop", "--enable-sysvsem", "--enable-sysvshm", "--enable-sysvmsg",
+                   "--enable-calendar", "--enable-ftp", "--enable-soap", "--with-bz2=#{sdk}/usr",
+
+        """, with: "")
+        if old != ruby, existing.elementsEqual(old.utf8) { return true }
+        guard old.contains(main) else { return false }
+        let previous = old
             .replacingOccurrences(of: main, with: indented(PreviousMirrors.sourceURLBlock(version: version), spaces: 2))
             .replacingOccurrences(of: dependency, with: indented(PreviousMirrors.onigURLBlock, spaces: 4))
         if existing.elementsEqual(previous.utf8) { return true }
-        let original = ruby
+        let original = old
             .replacingOccurrences(of: main, with: "url \"https://www.php.net/distributions/php-\(version).tar.xz\"")
             .replacingOccurrences(of: dependency, with: "url \"https://github.com/kkos/oniguruma/releases/download/v6.9.10/onig-6.9.10.tar.gz\"")
         return existing.elementsEqual(original.utf8)

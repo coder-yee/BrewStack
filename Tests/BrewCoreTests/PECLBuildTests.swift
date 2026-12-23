@@ -17,6 +17,26 @@ final class PECLBuildTests: XCTestCase {
         return try PECLBuild.Manifest(xml: Data(text.utf8), package: "PECL_HTTP", version: "4.3.1")
     }
 
+    func testSwooleBuildWithDefaultOptions() async throws {
+        guard let path = ProcessInfo.processInfo.environment["DBBREW_TEST_SWOOLE"],
+              let brew = Brew.detect(), let php = brew.installed("php@8.5.12") else {
+            throw XCTSkip("Set DBBREW_TEST_SWOOLE to the official swoole-6.3.2.tgz archive")
+        }
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let profile = PHPProfile(root: root, prefix: php)
+        let ini = try await profile.load()
+        let native = try PECLLibraries(package: "swoole", version: "6.3.2", options: [], brew: brew, phpPrefix: php)
+        XCTAssertTrue(native.missing.isEmpty)
+        let modules = try await PECLBuild.build(archive: URL(fileURLWithPath: path), package: "swoole",
+            version: "6.3.2", prefix: php, brew: brew, directory: root, options: native.buildOptions([]),
+            log: profile.log, dependencyPrefixes: native.prefixes)
+        let file = try XCTUnwrap(modules.first?.file)
+        let loaded = try await profile.validate(ini + "\nextension=\"\(file.path)\"\n")
+        XCTAssertEqual(loaded.modules["swoole"], "6.3.2")
+    }
+
     func testManifestSupportsDifferentModuleNameAndOptions() throws {
         let manifest = try package("""
             <providesextension>http</providesextension>
@@ -71,6 +91,16 @@ final class PECLBuildTests: XCTestCase {
         let row = "-rw-r--r--  0 1000 1000 1723 Dec 7 2026 " +
             "openswoole-26.11.1/tests/openswoole_http_server/max_request_execution_time.phpt\n"
         XCTAssertThrowsError(try PECLBuild.checkListing(row + row, archive: file))
+    }
+
+    func testImagickDuplicateHeaderRequiresVerifiedPackage() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(count: 364008).write(to: file)
+        let row = "-rw-r--r-- 0 1000 1000 6319 Dec 7 2026 imagick-3.8.1/php_imagemagick_version_defs.h\n"
+        XCTAssertNoThrow(try PECLBuild.checkListing(row))
+        XCTAssertThrowsError(try PECLBuild.checkListing(row + row, archive: file))
+        XCTAssertThrowsError(try PECLBuild.checkListing(row + row))
     }
 
     func testMemcacheUsesPrivateZendForwardingHeadersOnlyWhenNeeded() throws {

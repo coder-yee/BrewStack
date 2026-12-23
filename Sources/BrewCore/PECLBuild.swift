@@ -26,11 +26,26 @@ public enum PECLBuild {
         name.range(of: #"\A[A-Za-z0-9_][A-Za-z0-9._+-]{0,127}\z"#, options: .regularExpression) != nil && !name.contains("..")
     }
 
+    // These official packages list one identical file twice, both in
+    // package.xml and on disk. Pin the entire archive, not just the path.
+    private static let repeatedMembers: [String: (size: Int, archiveSize: Int, sha256: String)] = [
+        "openswoole-26.11.1/tests/openswoole_http_server/max_request_execution_time.phpt":
+            (1723, 1474143, "0b3b05abfa1b57cc45fc303ec88c9eb33f5a4a90a7f7f125f960e009880d5f60"),
+        "imagick-3.8.1/php_imagemagick_version_defs.h":
+            (6319, 364008, "3a3587c0a524c17d0dad9673a160b90cd776e836838474e173b549ed864352ee"),
+        "imagick-3.8.0/php_imagemagick_version_defs.h":
+            (6319, 363874, "bda67461c854f20d6105782b769c524fc37388b75d4481d951644d2167ffeec6"),
+        "imagick-3.7.0/php_imagemagick_version_defs.h":
+            (6097, 360138, "5a364354109029d224bcbb2e82e15b248be9b641227f45e63425c06531792d3e"),
+        "imagick-3.6.0/php_imagemagick_version_defs.h":
+            (4644, 351361, "4e2965f2d70dd59a40e7957d56e590e731cad2669e9f89e0fca159d748d2947e"),
+    ]
+
     // macOS bsdtar with numeric owners and C locale. Reject links, devices,
     // traversal, expansion bombs and duplicate files before writing members.
     static func checkListing(_ listing: String, archive: URL? = nil) throws {
         var size = 0, names = Set<String>()
-        var repeatedTest = false
+        var repeated = false
         for row in listing.split(separator: "\n") {
             let fields = row.split(separator: " ", maxSplits: 8)
             guard fields.count == 9, let kind = fields[0].first, kind == "-" || kind == "d",
@@ -42,16 +57,11 @@ public enum PECLBuild {
             let name = path.hasPrefix("./") ? String(path.dropFirst(2)) : path
             guard safePath(name) else { throw invalidArchive }
             if !names.insert(name).inserted {
-                // The official OpenSwoole 26.11.1 tarball and its manifest
-                // contain the same 1,723-byte test twice. Pin the whole file
-                // so no other archive can opt into duplicate extraction.
-                guard !repeatedTest, kind == "-", bytes == 1723,
-                      name == "openswoole-26.11.1/tests/openswoole_http_server/max_request_execution_time.phpt",
-                      let archive, try archive.resourceValues(forKeys: [.fileSizeKey]).fileSize == 1474143,
+                guard !repeated, kind == "-", let allowed = repeatedMembers[name], bytes == allowed.size,
+                      let archive, try archive.resourceValues(forKeys: [.fileSizeKey]).fileSize == allowed.archiveSize,
                       SHA256.hash(data: try Data(contentsOf: archive)).map({ String(format: "%02x", $0) }).joined()
-                        == "0b3b05abfa1b57cc45fc303ec88c9eb33f5a4a90a7f7f125f960e009880d5f60"
-                else { throw invalidArchive }
-                repeatedTest = true
+                        == allowed.sha256 else { throw invalidArchive }
+                repeated = true
             }
         }
         guard !names.isEmpty else { throw invalidArchive }
@@ -147,6 +157,19 @@ public enum PECLBuild {
                              directory: URL, options: [String], log: URL,
                              dependencyPrefixes: [URL] = [], extensionIncludes: [URL] = [],
                              loadedModules: Set<String> = []) async throws -> [PECLModule] {
+        try await build(input: .pecl(archive), package: package, version: version, prefix: prefix, brew: brew,
+                        directory: directory, options: options, log: log, dependencyPrefixes: dependencyPrefixes,
+                        extensionIncludes: extensionIncludes, loadedModules: loadedModules)
+    }
+
+    enum Input {
+        case pecl(URL)
+        case bundled(PHPBundledSource)
+    }
+
+    static func build(input: Input, package: String, version: String, prefix: URL, brew: Brew, directory: URL,
+                      options: [String], log: URL, dependencyPrefixes: [URL], extensionIncludes: [URL],
+                      loadedModules: Set<String>) async throws -> [PECLModule] {
         let fm = FileManager.default
         guard validName(package), validName(version) else { throw invalidArchive }
         let phpize = prefix.appendingPathComponent("bin/phpize")
@@ -209,19 +232,46 @@ public enum PECLBuild {
 
         let tar = URL(fileURLWithPath: "/usr/bin/tar")
         let listing = root.appendingPathComponent("files.txt")
-        try await run(tar, ["--numeric-owner", "-tvzf", archive.path], in: root, output: listing)
+        let archive: URL, members: [String]
+        switch input {
+        case .pecl(let file):
+            archive = file
+            members = []
+        case .bundled(let php):
+            guard version == php.version, PHPBundledSource.names.contains(package) else { throw invalidArchive }
+            archive = root.appendingPathComponent("php.tar")
+            try php.data.write(to: archive, options: .withoutOverwriting)
+            members = ["php-\(version)/ext/\(package)"]
+            if package == "soap", let sdk = environment["SDKROOT"] {
+                environment["LIBXML_CFLAGS"] = "-I\(sdk)/usr/include/libxml2"
+                environment["LIBXML_LIBS"] = "-lxml2"
+            }
+        }
+        // bsdtar detects gzip and xz from the stream. Only extract the selected
+        // extension from a verified PHP distribution, never its other sources.
+        // PHP's test fixtures include non-ASCII paths escaped by bsdtar in
+        // the C locale. Omit tests from both passes, retaining strict checks.
+        let exclusions = members.isEmpty ? [] : ["--exclude", "*/tests"]
+        try await run(tar, exclusions + ["--numeric-owner", "-tvf", archive.path] + members, in: root, output: listing)
         try checkListing(String(contentsOf: listing, encoding: .utf8), archive: archive)
-        try await run(tar, ["--no-xattrs", "--no-acls", "--no-fflags", "--no-mac-metadata",
-                            "--no-same-owner", "--no-same-permissions", "-xzf", archive.path], in: unpack)
-        let entries = try fm.contentsOfDirectory(at: unpack, includingPropertiesForKeys: nil)
-        guard let xml = ["package2.xml", "package.xml"].map({ unpack.appendingPathComponent($0) })
-            .first(where: { fm.fileExists(atPath: $0.path) }),
-              let source = entries.first(where: { $0.lastPathComponent.lowercased() == "\(package)-\(version)".lowercased() })
-        else { throw invalidArchive }
-        let manifest = try Manifest(xml: Data(contentsOf: xml, options: .mappedIfSafe), package: package, version: version)
-        try manifest.verify(in: source)
-        let config = try configDirectory(in: source)
-        let args = try arguments(defaults: manifest.defaults, options: options, phpConfig: phpConfig)
+        try await run(tar, exclusions + ["--no-xattrs", "--no-acls", "--no-fflags", "--no-mac-metadata",
+                            "--no-same-owner", "--no-same-permissions", "-xf", archive.path] + members, in: unpack)
+        let config: URL, manifest: Manifest?
+        if let member = members.first {
+            config = unpack.appendingPathComponent(member)
+            manifest = nil
+        } else {
+            let entries = try fm.contentsOfDirectory(at: unpack, includingPropertiesForKeys: nil)
+            guard let xml = ["package2.xml", "package.xml"].map({ unpack.appendingPathComponent($0) })
+                .first(where: { fm.fileExists(atPath: $0.path) }),
+                  let source = entries.first(where: { $0.lastPathComponent.lowercased() == "\(package)-\(version)".lowercased() })
+            else { throw invalidArchive }
+            let verified = try Manifest(xml: Data(contentsOf: xml, options: .mappedIfSafe), package: package, version: version)
+            try verified.verify(in: source)
+            config = try configDirectory(in: source)
+            manifest = verified
+        }
+        let args = try arguments(defaults: manifest?.defaults ?? [], options: options, phpConfig: phpConfig)
         let modules = config.appendingPathComponent("modules")
         if fm.fileExists(atPath: modules.path),
            try fm.contentsOfDirectory(atPath: modules.path).contains(where: { $0.hasSuffix(".so") }) {
@@ -260,8 +310,8 @@ public enum PECLBuild {
             let info = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .linkCountKey, .fileSizeKey])
             guard validName(stem), info.isRegularFile == true, info.isSymbolicLink != true, info.linkCount == 1,
                   (info.fileSize ?? 0) > 0, try sandboxPath(file).hasPrefix(sandboxRoot + "/") else { throw invalidArchive }
-            let name = products.count == 1 ? manifest.module ?? stem : stem
-            return PECLModule(file: file, name: name, isZend: manifest.zend, headers: headers)
+            let name = products.count == 1 ? manifest?.module ?? stem : stem
+            return PECLModule(file: file, name: name, isZend: manifest?.zend ?? false, headers: headers)
         }
     }
 
