@@ -9,6 +9,11 @@ struct CacheBuild: Equatable, Sendable {
 }
 
 extension Brew {
+    func tapLocation(_ tap: String) -> URL {
+        let repo = executable.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
+        return repo.appendingPathComponent("Library/Taps/dbbrew/homebrew-" + tap)
+    }
+
     func ensureNewNames(_ names: [String]) throws {
         let fm = FileManager.default
         for name in names {
@@ -172,14 +177,9 @@ extension Runner {
         }
     }
 
-    func tapLocation(_ tap: String, brew: Brew) -> URL {
-        let repo = brew.executable.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
-        return repo.appendingPathComponent("Library/Taps/dbbrew/homebrew-" + tap)
-    }
-
     func localTap(_ tap: String, log: URL, brew: Brew) async throws -> URL {
         let fm = FileManager.default
-        let location = tapLocation(tap, brew: brew)
+        let location = brew.tapLocation(tap)
         let formulas = location.appendingPathComponent("Formula")
         let marker = location.appendingPathComponent(".dbbrew-managed")
         let unsafe = Problem(tr("无法安全使用本地 Tap dbbrew/\(tap)，已停止安装。",

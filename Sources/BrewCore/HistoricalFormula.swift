@@ -62,7 +62,7 @@ extension Runner {
         let request = try HistoricalFormula(name)
         try brew.ensureNewNames([name])
         let fm = FileManager.default
-        let tap = tapLocation("versions", brew: brew)
+        let tap = brew.tapLocation("versions")
         let filename = name + ".rb"
         if fm.fileExists(atPath: tap.path) {
             let directory = try await localTap("versions", log: log, brew: brew)

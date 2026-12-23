@@ -169,6 +169,8 @@ final class Store: ObservableObject {
         }
     }
 
+    private var phpRemovals: [URL: PHPRemoval] = [:]
+
     func refresh() {
         var pending = Set<UUID>()
         for item in workspace.services where item.engine == .nginx && active.contains(item.id) {
@@ -178,6 +180,7 @@ final class Store: ObservableObject {
         }
         if pending != untrustedSites { untrustedSites = pending }
         brew = network.flatMap { detectBrew()?.configured(network: $0) }
+        phpRemovals.removeAll()
         guard let brew else { paths = [:]; return }
         let names = configuredServices.requiredFormulas.union(brew.localFormulas()).union(["mkcert"])
         var local: [String: URL] = [:]
@@ -189,6 +192,10 @@ final class Store: ObservableObject {
                 local[pin] = url
             }
         }
+        let referenced = referencedPHP(in: workspace, brew: brew, known: local)
+        for php in PHPVersion.installed(in: local) where !referenced.contains(php.prefix) {
+            phpRemovals[php.prefix] = PHPRemoval(prefix: php.prefix, root: root, brew: brew)
+        }
         paths = local
     }
     var catalogs: [Engine: VersionCatalog] = [:]
@@ -198,6 +205,37 @@ final class Store: ObservableObject {
             .sorted { $0.compare($1, options: .numeric) == .orderedDescending }
             .filter { key in paths[key].map { seen.insert($0).inserted } ?? false }
     }
+    // Include stopped services and disabled sites. Resolve each stored
+    // reference (including legacy UUIDs and unpinned aliases) to its real keg.
+    private func referencedPHP(in workspace: Workspace, brew: Brew, known: [String: URL] = [:]) -> Set<URL> {
+        let sites = workspace.instances.filter { $0.engine == .nginx }.flatMap(\.sites)
+        let names = Set(sites.compactMap { workspace.phpFormula($0.php) })
+        return Set(names.compactMap { known[$0] ?? brew.installed($0) })
+    }
+
+    func phpRemoval(for php: PHPVersion) -> PHPRemoval? {
+        guard loadError == nil, !workers.isUsing(php.prefix) else { return nil }
+        return phpRemovals[php.prefix]
+    }
+
+    func uninstallPHP(_ plan: PHPRemoval) {
+        guard busy == nil, let brew else { return }
+        requestDependencyCheck()
+        task(tr("正在卸载 PHP \(plan.version)…", "Uninstalling PHP \(plan.version)…"), recheck: true) { [self] in
+            let saved = try Workspace.load(from: root)
+            guard let php = installedPHP.first(where: { $0.prefix == plan.prefix }),
+                  phpRemoval(for: php) == plan, brew.installed(php.formula) == plan.prefix,
+                  !referencedPHP(in: workspace, brew: brew).contains(plan.prefix),
+                  saved == workspace || !referencedPHP(in: saved, brew: brew).contains(plan.prefix)
+            else {
+                throw Problem(tr("PHP 安装已变化或仍被 HTTP 服务引用，请刷新并检查站点。",
+                                 "PHP changed or is still referenced by an HTTP service. Refresh and check your sites."))
+            }
+            try await runner.uninstallPHP(plan, root: root, brew: brew, log: installLog)
+            catalogs[.php] = nil
+        }
+    }
+
     var installedPHP: [PHPVersion] { PHPVersion.installed(in: paths) }
     func phpVersion(_ reference: String) -> PHPVersion? {
         guard let formula = workspace.phpFormula(reference), let prefix = paths[formula] else { return nil }
@@ -344,14 +382,19 @@ final class Store: ObservableObject {
             case .install(let selection):
                 let name = PHPSourceArchive(urlString: selection)?.formula ?? selection
                 busy = tr("正在检查 \(name)", "Checking \(name)")
-                for command in try await brew.protectedInstallationPlan(selection) {
+                let newPHP = Brew.family(name) == "php" && brew.installed(name) == nil
+                let commands = try await brew.protectedInstallationPlan(selection)
+                for command in commands {
                     busy = tr("正在安装 \(name)", "Installing \(name)")
                     try await runner.execute(command, log: currentLog, brew: brew,
                                              label: "brew " + command.arguments.joined(separator: " ")) {
                         self.busy = $0
                     }
                 }
-                guard brew.installed(name) != nil else { throw Problem(tr("未找到与 \(name) 匹配的程序。请查看 Homebrew 日志。", "No matching executable found for \(name). Check the Homebrew log.")) }
+                guard let installed = brew.installed(name) else { throw Problem(tr("未找到与 \(name) 匹配的程序。请查看 Homebrew 日志。", "No matching executable found for \(name). Check the Homebrew log.")) }
+                if newPHP, let command = commands.last {
+                    try PHPRemoval.recordInstall(command, prefix: installed, root: root)
+                }
             case let .trust(serviceID, siteID, host):
                 guard let service = workspace.services.first(where: { $0.id == serviceID && $0.engine == .nginx }),
                       runner.active.contains(serviceID),

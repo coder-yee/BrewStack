@@ -118,6 +118,8 @@ public final class Runner {
         var env = brew.processEnvironment(forBrew: forBrew)
         if forBrew && command.arguments.first == "install" {
             env = try brew.protectedEnvironment(env)
+        } else if forBrew && command.arguments.first == "uninstall" {
+            env["HOMEBREW_NO_AUTOREMOVE"] = "1"
         }
         env.removeValue(forKey: "NGINX")
         // Foundation closes unrelated descriptors. Pass only the two verified

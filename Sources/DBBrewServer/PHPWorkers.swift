@@ -19,6 +19,8 @@ final class PHPWorkers {
         self.root = root
     }
 
+    func isUsing(_ prefix: URL) -> Bool { workers[prefix] != nil }
+
     func failedOwners(running: Set<UUID>) -> Set<UUID> {
         Set(workers.values.filter { !running.contains($0.process.id) }.flatMap(\.owners))
     }

@@ -284,7 +284,7 @@ struct ContentView: View {
                     siteEditor = .init(service: item)
                 }
             }
-            Menu {
+            MoreActions(title: tr("\(item.name) 的更多操作", "More actions for \(item.name)")) {
                 if item.engine == .nginx {
                     Button(tr("添加站点…", "Add Site…")) { siteEditor = .init(service: item) }
                 }
@@ -311,9 +311,7 @@ struct ContentView: View {
                 }
                 Divider()
                 Button(item.engine == .nginx ? tr("移除服务…", "Remove Service…") : tr("移除…", "Remove…"), role: .destructive) { remove = item }.disabled(active)
-            } label: { ActionIcon(symbol: "ellipsis") }
-                .actionMenu()
-                .accessibilityLabel(tr("\(item.name) 的更多操作", "More actions for \(item.name)"))
+            }
         }.frame(width: ServiceColumns.actions(item.engine == .nginx)).disabled(store.busy != nil)
     }
 
@@ -350,6 +348,17 @@ struct ContentView: View {
                 catch { store.problem = error.localizedDescription }
             }
         }
+    }
+}
+
+struct MoreActions<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        Menu(content: content) { ActionIcon(symbol: "ellipsis") }
+            .actionMenu()
+            .accessibilityLabel(title)
     }
 }
 
